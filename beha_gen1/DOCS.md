@@ -87,16 +87,30 @@ write took about 1 ms. A diagnostic MQTT QoS 1 test received delivery
 acknowledgements in about 40 ms, but that did not guarantee an application
 status reply.
 
-An intermittent stall after reconnecting was observed: power
-commands were delivered without fresh state reports; sending the existing target
-temperature restored reporting in the observed tests. That is diagnostic evidence,
-not a proven general recovery procedure. The gateway does not automatically
-rewrite a cached target, publish optimistic power state, or retry old commands.
-Empty read requests, alternate command encodings and periodic application
-heartbeats did not resolve the renewal failure described below and are not enabled.
-Commands use the captured cloud topic format with a unique `$.mid` and a per-device
-`$.to`, rather than a constant `command` suffix. The tested WRF01 subscribes at
-QoS 0, and controls are sent at QoS 0.
+Two distinct failures were observed: DHCP renewal broke the network session
+(see below), and mode-only commands could go unanswered after application idle
+even on a live connection. Setting the existing target still returned a full
+report immediately.
+
+Version 0.1.1 sends power/child-lock commands together with the target from the
+latest valid report on the **same uninterrupted MQTT session**. Child-lock
+commands also include the confirmed power mode so locking an Off heater does
+not turn it on. This is a companion write during an explicit user control
+request, not a periodic target write or an automatic recovery loop. New physical
+dial reports replace the snapshot. HA state still changes only after a matching
+heater report.
+
+Snapshots are discarded on disconnect/reconnect; commands prepared for an old
+connection cannot be sent to a replacement connection. If a valid snapshot is
+not yet available, the original mode-only command is used. That fallback can
+still fail to get a reply after a network-module restart. A deliberate target
+setting or a new physical reading may be needed to establish current state;
+the gateway does not recover by replaying a stale retained HA target.
+
+Empty read requests, alternate scalar encodings and periodic application
+heartbeats did not resolve these failures and are not enabled. Commands use the
+captured cloud topic format with a unique `$.mid` and per-device `$.to`. The
+tested WRF01 subscribes at QoS 0, and controls are sent at QoS 0.
 
 ### DHCP renewal can look like sleep
 
@@ -125,6 +139,14 @@ last MQTT packet type and idle duration. Incomplete reports log only recognized
 field names. Raw MQTT topics and credential values are never logged.
 
 ## Verification
+
+Version 0.1.1's combined-command test preserved an 18°C target through off/on
+and lock/unlock while Off. After three minutes with no setting writes, Off was
+confirmed in 3.46 seconds and On in 3.65 seconds, without a separate temperature
+command before either action. The device retained its infinite DHCP lease and
+WAN block. The finite-lease failure was separately reproduced by shortening the
+lease to two minutes, causing failure at the one-minute renewal. These are bounded
+tests on the firmware above, not a claim of long-term verification on every Gen 1.
 
 On 2026-11-28, a real WRF01 5.2 heater passed HA target 19.5→20→19.5°C,
 climate off/on, and lock/unlock with WAN blocked throughout. Firmware and Wi-Fi

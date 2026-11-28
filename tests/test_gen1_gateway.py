@@ -128,9 +128,11 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
     async def test_new_connection_discards_pending_command(self):
         r,w=await self.subscribed()
         self.gateway.pending[HID]=(time.monotonic(),{'heater_mode':0})
+        self.gateway.reading(HID,reading(18))
         new_r,new_w=await self.subscribed()
         new_session=self.gateway.sessions[HID]
         self.assertNotIn(HID,self.gateway.pending)
+        self.assertNotIn(HID,self.gateway.snapshots)
         self.assertEqual(await asyncio.wait_for(r.read(1),1),b'')
         new_w.write(b'\xc0\x00');await new_w.drain()
         self.assertEqual(await packet(new_r),(0xd0,b''))
@@ -144,6 +146,34 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
         first,data=await packet(r);topic,pos=field(data,0)
         self.assertEqual(first,0x30)
         self.assertEqual(json.loads(data[pos:]),command('power',b'OFF'))
+    async def test_power_keeps_session_confirmed_target_and_waits_for_report(self):
+        r,w=await self.subscribed();self.gateway.reading(HID,reading(18));self.client.reset_mock()
+        self.gateway.backend_message('beha_gen1/'+HID+'/power/set',b'OFF',False,time.monotonic())
+        first,data=await packet(r);topic,pos=field(data,0)
+        self.assertEqual(json.loads(data[pos:]),{'com.devicedrive.heater':{'target_temperature':'18'},
+                         'com.beha.heater':{'heater_mode':'0'}})
+        self.assertEqual(self.gateway.snapshots[HID]['heater_mode'],2)
+        self.assertFalse(self.client.publish.called)
+    async def test_child_lock_preserves_off_mode_and_latest_physical_target(self):
+        r,w=await self.subscribed();self.gateway.reading(HID,reading(18,mode=0))
+        self.gateway.reading(HID,reading(20.5,mode=0));self.client.reset_mock()
+        self.gateway.backend_message('beha_gen1/'+HID+'/child_lock/set',b'ON',False,time.monotonic())
+        first,data=await packet(r);topic,pos=field(data,0);body=json.loads(data[pos:])
+        self.assertEqual(body,{'com.devicedrive.heater':{'target_temperature':'20.5'},
+                             'com.beha.heater':{'heater_mode':'0','child_lock':'1'}})
+        self.assertEqual(self.gateway.snapshots[HID]['child_lock'],0)
+        self.assertFalse(self.client.publish.called)
+    async def test_unusable_target_is_not_resent_with_power(self):
+        r,w=await self.subscribed();self.gateway.reading(HID,reading(0,mode=0))
+        self.gateway.backend_message('beha_gen1/'+HID+'/power/set',b'ON',False,time.monotonic())
+        first,data=await packet(r);topic,pos=field(data,0)
+        self.assertEqual(json.loads(data[pos:]),command('power',b'ON'))
+    async def test_command_from_replaced_session_is_not_sent_to_new_connection(self):
+        r,w=await self.subscribed();original=self.gateway.sessions[HID]
+        new_r,new_w=await self.subscribed()
+        await self.gateway.send(HID,command('power',b'OFF'),original)
+        new_w.write(b'\xc0\x00');await new_w.drain()
+        self.assertEqual(await packet(new_r),(0xd0,b''))
     async def test_partial_report_diagnostics_do_not_leak_values_or_publish_state(self):
         self.client.reset_mock()
         with self.assertLogs('beha_gen1',level='INFO') as logs:

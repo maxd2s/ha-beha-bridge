@@ -2,6 +2,9 @@
 
 - Document the WRF01 5.2 DHCP-renewal failure, controlled reproduction and
   per-heater infinite-lease workaround; other clients keep their existing leases.
+- Pair power/child-lock requests with the current session’s confirmed target;
+  preserve Off mode when locking, clear snapshots on reconnect and reject
+  commands prepared for a replaced connection.
 - Match captured cloud command topics with unique message IDs and destination metadata.
 - Add timestamped command/readback and connection-close diagnostics without logging secrets.
 - Clear pending command diagnostics on reconnect and ignore packets from replaced sessions.

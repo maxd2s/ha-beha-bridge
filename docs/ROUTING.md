@@ -96,8 +96,10 @@ in this test, so do not infer success solely from the configuration command.
 
 The heater must obtain the new lease. Restart it normally, without resetting or
 reenrolling it, then verify that it retains its address and has no lease expiry.
-Confirm fresh readings and off/on after an idle interval. The gateway never
-automatically overwrites its target with a cached value to recover it.
+Confirm fresh readings and off/on after an idle interval. The gateway does not
+rewrite a target periodically or on reconnect. Explicit power/lock requests use
+the latest confirmed target from the current session, as described in the
+[control notes](../beha_gen1/DOCS.md#onoff-timing-investigation).
 
 For rollback, restore this reservation's recorded lease setting and obtain a new
 lease. A longer finite lease postpones renewal; it does not remove this trigger.

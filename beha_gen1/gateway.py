@@ -161,6 +161,7 @@ class Gateway:
         self.loop = None
         self.stopping = False
         self.pending = {}
+        self.snapshots = {}
 
     def publish(self, topic, payload, retain=True):
         if isinstance(payload, dict):
@@ -247,11 +248,21 @@ class Gateway:
         except (ValueError,UnicodeError):
             LOG.warning('Invalid control command rejected')
             return
-        self.schedule(self.send(hid,payload))
+        if kind in ('power','hvac_mode','child_lock'):
+            state=self.snapshots.get(hid)
+            if (state and state['heater_mode'] in (0,2) and
+                    5<=state['target_temperature']<=30 and
+                    state['target_temperature']*2==round(state['target_temperature']*2)):
+                settings={'heater_mode':str(state['heater_mode'])}
+                settings.update(payload['com.beha.heater'])
+                payload={'com.devicedrive.heater':{'target_temperature':str(state['target_temperature'])},
+                         'com.beha.heater':settings}
+        self.schedule(self.send(hid,payload,self.sessions.get(hid)))
 
-    async def send(self, hid, payload):
+    async def send(self, hid, payload, expected_writer=None):
         writer = self.sessions.get(hid)
-        if not writer or writer.is_closing() or hid not in self.subscribed:
+        if (not writer or writer.is_closing() or hid not in self.subscribed or
+                (expected_writer is not None and writer is not expected_writer)):
             return
         topic = device_topic(hid)
         data = json.dumps(payload,allow_nan=False).encode()
@@ -284,6 +295,8 @@ class Gateway:
         if self.ready:
             self.publish(self.base(hid)+'/state',state)
             self.publish(self.base(hid)+'/last_reading',datetime.now(timezone.utc).isoformat())
+        if hid in self.subscribed:
+            self.snapshots[hid]=state
         pending = self.pending.get(hid)
         if pending and all(state.get(key)==value for key,value in pending[1].items()):
             LOG.info('Command confirmed %s elapsed_ms=%.1f',hid,(time.monotonic()-pending[0])*1000)
@@ -313,6 +326,7 @@ class Gateway:
                 return
             previous = self.sessions.get(hid)
             self.pending.pop(hid,None)
+            self.snapshots.pop(hid,None)
             self.subscribed.discard(hid)
             self.sessions[hid] = writer
             self.availability(hid)
@@ -370,6 +384,7 @@ class Gateway:
                 self.sessions.pop(hid,None)
                 self.subscribed.discard(hid)
                 self.pending.pop(hid,None)
+                self.snapshots.pop(hid,None)
                 self.availability(hid)
             self.peers.discard(writer)
             writer.close()
