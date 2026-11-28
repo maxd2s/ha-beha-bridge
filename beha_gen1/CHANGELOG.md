@@ -1,14 +1,12 @@
 # 0.1.1
 
-- Send a harmless empty MQTT application message every 30 seconds with QoS 1
-  to keep idle WRF01 sessions active and verify delivery acknowledgements.
-- Mark unresponsive sessions offline when a heartbeat acknowledgement is missing
-  for 15 seconds (checked by the 10-second maintenance loop).
-- Keep heartbeat acknowledgements separate from real readings and control confirmation.
+- Document the WRF01 5.2 DHCP-renewal failure, controlled reproduction and
+  per-heater infinite-lease workaround; other clients keep their existing leases.
 - Match captured cloud command topics with unique message IDs and destination metadata.
 - Add timestamped command/readback and connection-close diagnostics without logging secrets.
-- Clear pending diagnostics and heartbeat state when a heater reconnects.
-- Respect the subscription's QoS; do not send QoS 1 probes to QoS 0-only subscribers.
+- Clear pending command diagnostics on reconnect and ignore packets from replaced sessions.
+- Preserve normal MQTT keepalive and heater-confirmed state. Experimental empty
+  application heartbeats did not prevent renewal failures and are not shipped.
 
 # 0.1.0
 

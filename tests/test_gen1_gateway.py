@@ -125,65 +125,25 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
             ids.append(uuid.UUID(props['$.mid'][0]))
             self.assertEqual(json.loads(data[pos:]),command('power',mode))
         self.assertNotEqual(*ids)
-    async def idle_probe(self,r):
-        self.gateway.last_probe[HID]=time.monotonic()-31
-        await self.gateway.maintain_connections()
-        first,data=await asyncio.wait_for(packet(r),1);topic,pos=field(data,0)
-        self.assertEqual(first,0x32)
-        self.assertEqual(data[pos+2:],b'{}')
-        return data[pos:pos+2]
-    async def test_idle_heartbeat_ack_does_not_invent_readings_or_confirm_controls(self):
-        r,w=await self.subscribed();self.client.reset_mock()
-        self.gateway.pending[HID]=(time.monotonic(),{'heater_mode':0})
-        pid=await self.idle_probe(r)
-        w.write(b'\x40\x02'+pid+b'\xc0\x00');await w.drain()
-        self.assertEqual(await packet(r),(0xd0,b''))
-        self.assertNotIn(HID,self.gateway.probes)
-        self.assertIn(HID,self.gateway.pending)
-        self.assertFalse(self.client.publish.called)
-    async def test_wrong_heartbeat_ack_cannot_keep_dead_session_online(self):
-        r,w=await self.subscribed();pid=await self.idle_probe(r)
-        wrong=(int.from_bytes(pid,'big')%65535+1).to_bytes(2,'big')
-        w.write(b'\x40\x02'+wrong+b'\xc0\x00');await w.drain();await packet(r)
-        self.assertIn(HID,self.gateway.probes)
-        sent=self.gateway.probes[HID][1]
-        await self.gateway.maintain_connections(sent+16)
-        self.assertEqual(await asyncio.wait_for(r.read(1),1),b'')
-        self.assertNotIn(HID,self.gateway.subscribed)
-        self.assertTrue(any(c.args[:2]==('beha_gen1/'+HID+'/availability','offline')
-                            for c in self.client.publish.call_args_list))
-    async def test_heartbeat_is_paced_and_defers_after_real_commands(self):
-        r,w=await self.subscribed();now=time.monotonic()
-        await self.gateway.maintain_connections(now)
-        self.assertFalse(self.gateway.probes)
-        self.gateway.last_probe[HID]=now-31;self.gateway.last_control[HID]=now
-        await self.gateway.maintain_connections(now+4)
-        self.assertFalse(self.gateway.probes)
-        await self.gateway.maintain_connections(now+6);await packet(r)
-        probe=self.gateway.probes[HID]
-        await self.gateway.maintain_connections(now+7)
-        self.assertEqual(self.gateway.probes[HID],probe)
-    async def test_new_connection_discards_old_probe_and_pending_command(self):
-        r,w=await self.subscribed();await self.idle_probe(r)
+    async def test_new_connection_discards_pending_command(self):
+        r,w=await self.subscribed()
         self.gateway.pending[HID]=(time.monotonic(),{'heater_mode':0})
         new_r,new_w=await self.subscribed()
         new_session=self.gateway.sessions[HID]
-        self.assertNotIn(HID,self.gateway.probes)
         self.assertNotIn(HID,self.gateway.pending)
         self.assertEqual(await asyncio.wait_for(r.read(1),1),b'')
         new_w.write(b'\xc0\x00');await new_w.drain()
         self.assertEqual(await packet(new_r),(0xd0,b''))
         self.assertIs(self.gateway.sessions[HID],new_session)
         self.assertIn(HID,self.gateway.subscribed)
-    async def test_qos_zero_subscription_does_not_receive_qos_one_probes(self):
+    async def test_qos_zero_subscription_receives_qos_zero_controls(self):
         r,w,_=await self.peer()
         w.write(frame(0x82,b'\0\1'+string(('devices/'+HID+'/messages/devicebound/#').encode())+b'\0'))
         await w.drain();self.assertEqual(await packet(r),(0x90,b'\0\1\0'))
-        self.gateway.last_probe[HID]=time.monotonic()-31
-        await self.gateway.maintain_connections()
-        self.assertIn(HID,self.gateway.subscribed)
-        self.assertNotIn(HID,self.gateway.probe_supported)
-        self.assertFalse(self.gateway.probes)
+        await self.gateway.send(HID,command('power',b'OFF'))
+        first,data=await packet(r);topic,pos=field(data,0)
+        self.assertEqual(first,0x30)
+        self.assertEqual(json.loads(data[pos:]),command('power',b'OFF'))
     async def test_partial_report_diagnostics_do_not_leak_values_or_publish_state(self):
         self.client.reset_mock()
         with self.assertLogs('beha_gen1',level='INFO') as logs:

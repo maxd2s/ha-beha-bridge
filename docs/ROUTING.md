@@ -69,6 +69,47 @@ Existing hotspot, policy routing, VPN, NAT or fasttrack rules can change how the
 examples behave. Confirm packet counters and real HA readback, not just that a
 rule was accepted.
 
+## Gen 1 DHCP renewal workaround
+
+A WRF01 5.2 / controller 1.3RC8 device stopped answering on its existing TLS/MQTT
+connection at DHCP renewal, even though its Wi-Fi association and IP address
+remained unchanged. With a 30-minute lease it failed near the 15-minute renewal;
+a controlled two-minute lease reproduced the failure at the one-minute renewal.
+MQTT keep-alive traffic did not prevent it. Check the DHCP event time as well as
+the gateway's later timeout: the timeout is detection, not necessarily the trigger.
+
+For this observed issue, assign an infinite lease to **that heater's existing
+static reservation**, not to the shared DHCP server. Record its prior setting
+first. Example using the fictional MAC/address below:
+
+```routeros
+/ip dhcp-server lease print detail where mac-address=00:11:22:33:44:55
+/ip dhcp-server lease set [find where mac-address=00:11:22:33:44:55 and address=192.168.1.40] lease-time=4294967295s
+```
+
+The value is DHCP's infinite lifetime (`0xffffffff`), defined by
+[RFC 2131 section 3.3](https://www.rfc-editor.org/rfc/rfc2131.html#section-3.3).
+On tested RouterOS 7.25.1 it displays as `7101w3d6h28m15s`. A captured offer
+contained DHCP option 51 value `4294967295`; after acceptance the bound lease
+had no `expires-after`. Setting `0s` instead inherited the server's finite lease
+in this test, so do not infer success solely from the configuration command.
+
+The heater must obtain the new lease. Restart it normally, without resetting or
+reenrolling it, then verify that it retains its address and has no lease expiry.
+Confirm fresh readings and off/on after an idle interval. The gateway never
+automatically overwrites its target with a cached value to recover it.
+
+For rollback, restore this reservation's recorded lease setting and obtain a new
+lease. A longer finite lease postpones renewal; it does not remove this trigger.
+This workaround was tested on one firmware/network combination and should not
+be imposed on every heater without evidence of the same problem.
+
+Other DHCP servers may expose an infinite lease under a different setting.
+Verify the offered lifetime and the client's accepted lease. A static DHCP
+reservation alone does not imply an infinite lease. If an infinite lease is not
+supported, a long finite lease is a temporary mitigation; this project has not
+validated configuring a static IP directly on WRF01.
+
 ## Other routers
 
 Gen 2 broker provisioning is router-independent; apply that router's per-device

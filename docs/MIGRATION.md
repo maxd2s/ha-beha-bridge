@@ -225,9 +225,10 @@ For every migrated heater, record these separately:
 
 Gen 2 normally reports every ~30 seconds and expires availability after 90 seconds.
 Gen 1 availability follows authenticated MQTT keepalive; its last-reading timestamp
-only changes on a real report. Gateway 0.1.1 adds acknowledged, settings-neutral
-MQTT heartbeats for idle connections; their acknowledgements do not refresh
-the reading timestamp or confirm thermostat controls. Do not copy Gen 2 mode codes or timing assumptions
+only changes on a real report. If an enrolled WRF01 stops responding around DHCP
+renewal while Wi-Fi remains associated, check the documented
+[per-heater DHCP workaround](ROUTING.md#gen-1-dhcp-renewal-workaround).
+Do not copy Gen 2 mode codes or timing assumptions
 to Gen 1. Gen 1 has no published mode selector or alarm sensor in this gateway.
 
 Back up the router configuration and bridge/gateway data before migration. If a

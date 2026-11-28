@@ -23,8 +23,6 @@ LOG = logging.getLogger('beha_gen1')
 HEALTH = 'beha_gen1/bridge/availability'
 ID = re.compile(r'^[0-9a-f]{12}$')
 MAX_PACKET = 32768
-PROBE_INTERVAL = 30
-PROBE_TIMEOUT = 15
 
 
 def device_topic(hid):
@@ -163,11 +161,6 @@ class Gateway:
         self.loop = None
         self.stopping = False
         self.pending = {}
-        self.probes = {}
-        self.last_probe = {}
-        self.last_control = {}
-        self.probe_id = 0
-        self.probe_supported = set()
 
     def publish(self, topic, payload, retain=True):
         if isinstance(payload, dict):
@@ -264,7 +257,6 @@ class Gateway:
         data = json.dumps(payload,allow_nan=False).encode()
         try:
             sent = time.monotonic()
-            self.last_control[hid] = sent
             writer.write(frame(0x30,len(topic).to_bytes(2,'big')+topic+data))
             await asyncio.wait_for(writer.drain(),5)
             expected = {key: float(value) for group in payload.values() for key,value in group.items()}
@@ -320,11 +312,7 @@ class Gateway:
                 hid = None
                 return
             previous = self.sessions.get(hid)
-            self.probes.pop(hid,None)
-            self.probe_supported.discard(hid)
             self.pending.pop(hid,None)
-            self.last_probe[hid] = time.monotonic()
-            self.last_control.pop(hid,None)
             self.subscribed.discard(hid)
             self.sessions[hid] = writer
             self.availability(hid)
@@ -354,11 +342,6 @@ class Gateway:
                     writer.write(frame(0x90,data[:2]+bytes(codes)))
                     if any(code!=128 for code in codes):
                         self.subscribed.add(hid)
-                        if 1 in codes:
-                            self.probe_supported.add(hid)
-                        else:
-                            self.probe_supported.discard(hid)
-                            LOG.warning('Heater %s subscribed at QoS 0; acknowledged idle probes disabled',hid)
                         self.availability(hid)
                         LOG.info('Heater subscribed %s qos=%s',hid,','.join(str(code) for code in codes if code!=128))
                 elif kind==3:
@@ -374,12 +357,6 @@ class Gateway:
                         self.reading(hid,data[pos:])
                 elif first==0xc0 and not data:
                     writer.write(b'\xd0\x00')
-                elif first==0x40 and len(data)==2 and data!=b'\x00\x00':
-                    probe=self.probes.get(hid)
-                    if probe and probe[0]==int.from_bytes(data,'big') and probe[2] is writer:
-                        self.probes.pop(hid,None)
-                        LOG.info('Idle heartbeat acknowledged %s elapsed_ms=%.1f',hid,
-                                 (time.monotonic()-probe[1])*1000)
                 elif first==0xe0 and not data:
                     break
                 else:
@@ -393,10 +370,6 @@ class Gateway:
                 self.sessions.pop(hid,None)
                 self.subscribed.discard(hid)
                 self.pending.pop(hid,None)
-                self.probes.pop(hid,None)
-                self.probe_supported.discard(hid)
-                self.last_probe.pop(hid,None)
-                self.last_control.pop(hid,None)
                 self.availability(hid)
             self.peers.discard(writer)
             writer.close()
@@ -449,43 +422,10 @@ class Gateway:
         finally:
             writer.close()
 
-    async def maintain_connections(self, now=None):
-        now=time.monotonic() if now is None else now
-        for hid in list(self.subscribed):
-            if hid not in self.probe_supported:
-                continue
-            writer=self.sessions.get(hid)
-            if not writer or writer.is_closing():
-                continue
-            probe=self.probes.get(hid)
-            if probe:
-                if now-probe[1]>=PROBE_TIMEOUT:
-                    LOG.warning('Idle heartbeat timed out %s; closing unresponsive session',hid)
-                    self.subscribed.discard(hid)
-                    self.availability(hid)
-                    writer.close()
-                continue
-            if now-self.last_probe.get(hid,now)<PROBE_INTERVAL or now-self.last_control.get(hid,0)<5:
-                continue
-            self.probe_id=self.probe_id%65535+1
-            packet_id=self.probe_id
-            topic=device_topic(hid)
-            # Empty application object changes no thermostat settings. QoS 1
-            # PUBACK verifies the Wi-Fi module is alive, not a temperature read.
-            self.probes[hid]=(packet_id,now,writer)
-            self.last_probe[hid]=now
-            try:
-                writer.write(frame(0x32,len(topic).to_bytes(2,'big')+topic+
-                                   packet_id.to_bytes(2,'big')+b'{}'))
-                await asyncio.wait_for(writer.drain(),5)
-            except (OSError,TimeoutError):
-                writer.close()
-
     async def heartbeat(self):
         while not self.stopping:
             if self.ready:
                 self.publish(HEALTH,'online')
-            await self.maintain_connections()
             await asyncio.sleep(10)
 
 

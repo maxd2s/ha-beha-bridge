@@ -67,15 +67,7 @@ Gen 2's remote mode 3, so this add-on does not offer a Gen 2 mode selector.
 Alarm flags are not exposed as a meaningful fault sensor.
 
 Gen 1 availability follows the authenticated MQTT session and its negotiated
-keepalive, rather than Gen 2's 90-second reading interval. Version 0.1.1 also
-sends an empty `{}` application message with MQTT QoS 1 every 30 seconds.
-This requires the heater to subscribe at QoS 1; QoS 0-only subscriptions retain
-normal MQTT keepalive and log that acknowledged probes are unavailable.
-It changes no temperature, power or child-lock setting. The module's PUBACK
-confirms network delivery only. A missing acknowledgement for 15 seconds causes
-the gateway to mark that session offline and close it at the next maintenance
-check (checks run every 10 seconds). Probes defer for five seconds after a
-control command and continue through an HA MQTT outage. The last-reading
+keepalive, rather than Gen 2's 90-second reading interval. The last-reading
 sensor changes only on actual state reports. Pings, reconnections and cached
 retained state never refresh its timestamp. On backend reconnect HA can display
 its retained last-known state; that is not a new heater measurement. The gateway
@@ -100,11 +92,32 @@ commands were delivered without fresh state reports; sending the existing target
 temperature restored reporting in the observed tests. That is diagnostic evidence,
 not a proven general recovery procedure. The gateway does not automatically
 rewrite a cached target, publish optimistic power state, or retry old commands.
-Empty QoS 0 read requests and alternate command encodings did not resolve the
-stall. Version 0.1.1 uses acknowledged QoS 1 heartbeats to address the separate
-idle-session failure; these are not thermostat read requests or automatic
-recovery writes. Commands use the captured cloud topic format with a unique
-`$.mid` and a per-device `$.to`, rather than a constant `command` suffix.
+Empty read requests, alternate command encodings and periodic application
+heartbeats did not resolve the renewal failure described below and are not enabled.
+Commands use the captured cloud topic format with a unique `$.mid` and a per-device
+`$.to`, rather than a constant `command` suffix. The tested WRF01 subscribes at
+QoS 0, and controls are sent at QoS 0.
+
+### DHCP renewal can look like sleep
+
+On the tested WRF01 5.2, the TLS/MQTT connection stopped answering when the
+heater renewed its DHCP lease, while Wi-Fi association remained up. A 30-minute
+lease triggered the failure around its 15-minute renewal. A controlled two-minute
+lease moved the failure to its one-minute renewal. Periodic MQTT traffic did not
+prevent it. This establishes the renewal trigger on the tested device/network;
+it does not establish a particular internal firmware defect or affect every Gen 1.
+
+The deployed workaround is an infinite DHCP lease for **only the heater's existing
+reserved address**. RouterOS 7.25.1 accepted `lease-time=4294967295s`; a captured
+DHCP offer contained option 51 value `4294967295`, and the accepted bound lease
+had no expiry. Setting `0s` inherited the server's 30-minute lease in this test,
+so checking the actual offer/bound lease matters. The shared DHCP server, other
+clients, Wi-Fi, NAT and WAN block remained unchanged.
+
+See [the routing guide](../docs/ROUTING.md#gen-1-dhcp-renewal-workaround) for the
+scoped command, rollback and other-router considerations. A long finite lease
+only postpones this failure; it is not equivalent to an infinite lease. The
+add-on cannot change the router's DHCP settings automatically.
 
 Timestamped logs now distinguish `Command sent` (socket write), `Command confirmed`
 (a fresh matching heater report), and connection closure with its exception type,
