@@ -87,6 +87,16 @@ write took about 1 ms. A diagnostic MQTT QoS 1 test received delivery
 acknowledgements in about 40 ms, but that did not guarantee an application
 status reply.
 
+A further bounded comparison tested compact JSON, LF/CRLF endings, a trailing
+serial EOT byte, and a shorter MQTT topic against the normal format. All produced
+matching reports in about 3.4 seconds on the tested heater. None is enabled in
+production. Debug logging was reported as enabled, but the attempted HTTP setup
+command was rejected; no supported network switch for it was established.
+These observations do not distinguish physical relay timing from reporting delay.
+The shared dashboard now shows pending power/lock feedback immediately, while
+keeping actual state dependent on heater reports. This improves interaction
+feedback; it does not claim to reduce the Gen 1 confirmation interval.
+
 Two distinct failures were observed: DHCP renewal broke the network session
 (see below), and mode-only commands could go unanswered after application idle
 even on a live connection. Setting the existing target still returned a full

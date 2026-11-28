@@ -75,11 +75,17 @@ command is lost, the displayed target stays unchanged and you can retry.
 
 For the thermostat with child lock in its top-left corner, copy
 [`ha/beha-thermostat-card.js`](../ha/beha-thermostat-card.js) to HA's
-`www/beha-thermostat-card.js` and register `/local/beha-thermostat-card.js?v=2`
+`www/beha-thermostat-card.js` and register `/local/beha-thermostat-card.js?v=3`
 as a JavaScript module under Dashboard resources. Reload your browser after
 adding the resource. The card keeps HA's native temperature and off/heat controls,
 and its lock button follows the child-lock switch's confirmed state. The mode
 selector remains available on the device page but is omitted from this dashboard.
+Power and child-lock requests show a small temporary progress indicator immediately.
+Power selection stays on the confirmed mode until a fresh matching reading arrives;
+duplicate requests for the same pending mode are suppressed. A disconnected heater
+or a 45-second confirmation timeout clears the pending state and reports the problem.
+This is UI feedback, not faster heater firmware or optimistic state. After replacing
+the JavaScript file, change the resource URL version and refresh the dashboard.
 
 The default entity IDs are `climate.beha_lan_<device_id>` and
 `sensor.beha_lan_<device_id>_last_reading`, plus
