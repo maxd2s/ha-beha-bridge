@@ -69,6 +69,8 @@ Alarm flags are not exposed as a meaningful fault sensor.
 Gen 1 availability follows the authenticated MQTT session and its negotiated
 keepalive, rather than Gen 2's 90-second reading interval. Version 0.1.1 also
 sends an empty `{}` application message with MQTT QoS 1 every 30 seconds.
+This requires the heater to subscribe at QoS 1; QoS 0-only subscriptions retain
+normal MQTT keepalive and log that acknowledged probes are unavailable.
 It changes no temperature, power or child-lock setting. The module's PUBACK
 confirms network delivery only. A missing acknowledgement for 15 seconds causes
 the gateway to mark that session offline and close it at the next maintenance

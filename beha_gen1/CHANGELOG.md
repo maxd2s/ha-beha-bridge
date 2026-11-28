@@ -8,6 +8,7 @@
 - Match captured cloud command topics with unique message IDs and destination metadata.
 - Add timestamped command/readback and connection-close diagnostics without logging secrets.
 - Clear pending diagnostics and heartbeat state when a heater reconnects.
+- Respect the subscription's QoS; do not send QoS 1 probes to QoS 0-only subscribers.
 
 # 0.1.0
 

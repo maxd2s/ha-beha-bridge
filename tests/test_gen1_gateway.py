@@ -175,6 +175,15 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await packet(new_r),(0xd0,b''))
         self.assertIs(self.gateway.sessions[HID],new_session)
         self.assertIn(HID,self.gateway.subscribed)
+    async def test_qos_zero_subscription_does_not_receive_qos_one_probes(self):
+        r,w,_=await self.peer()
+        w.write(frame(0x82,b'\0\1'+string(('devices/'+HID+'/messages/devicebound/#').encode())+b'\0'))
+        await w.drain();self.assertEqual(await packet(r),(0x90,b'\0\1\0'))
+        self.gateway.last_probe[HID]=time.monotonic()-31
+        await self.gateway.maintain_connections()
+        self.assertIn(HID,self.gateway.subscribed)
+        self.assertNotIn(HID,self.gateway.probe_supported)
+        self.assertFalse(self.gateway.probes)
     async def test_partial_report_diagnostics_do_not_leak_values_or_publish_state(self):
         self.client.reset_mock()
         with self.assertLogs('beha_gen1',level='INFO') as logs:

@@ -167,6 +167,7 @@ class Gateway:
         self.last_probe = {}
         self.last_control = {}
         self.probe_id = 0
+        self.probe_supported = set()
 
     def publish(self, topic, payload, retain=True):
         if isinstance(payload, dict):
@@ -320,6 +321,7 @@ class Gateway:
                 return
             previous = self.sessions.get(hid)
             self.probes.pop(hid,None)
+            self.probe_supported.discard(hid)
             self.pending.pop(hid,None)
             self.last_probe[hid] = time.monotonic()
             self.last_control.pop(hid,None)
@@ -352,8 +354,13 @@ class Gateway:
                     writer.write(frame(0x90,data[:2]+bytes(codes)))
                     if any(code!=128 for code in codes):
                         self.subscribed.add(hid)
+                        if 1 in codes:
+                            self.probe_supported.add(hid)
+                        else:
+                            self.probe_supported.discard(hid)
+                            LOG.warning('Heater %s subscribed at QoS 0; acknowledged idle probes disabled',hid)
                         self.availability(hid)
-                        LOG.info('Heater subscribed %s',hid)
+                        LOG.info('Heater subscribed %s qos=%s',hid,','.join(str(code) for code in codes if code!=128))
                 elif kind==3:
                     topic,pos=field(data,0)
                     qos=(first>>1)&3
@@ -387,6 +394,7 @@ class Gateway:
                 self.subscribed.discard(hid)
                 self.pending.pop(hid,None)
                 self.probes.pop(hid,None)
+                self.probe_supported.discard(hid)
                 self.last_probe.pop(hid,None)
                 self.last_control.pop(hid,None)
                 self.availability(hid)
@@ -444,6 +452,8 @@ class Gateway:
     async def maintain_connections(self, now=None):
         now=time.monotonic() if now is None else now
         for hid in list(self.subscribed):
+            if hid not in self.probe_supported:
+                continue
             writer=self.sessions.get(hid)
             if not writer or writer.is_closing():
                 continue
