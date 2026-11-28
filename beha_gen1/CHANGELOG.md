@@ -1,3 +1,14 @@
+# 0.1.1
+
+- Send a harmless empty MQTT application message every 30 seconds with QoS 1
+  to keep idle WRF01 sessions active and verify delivery acknowledgements.
+- Mark unresponsive sessions offline when a heartbeat acknowledgement is missing
+  for 15 seconds (checked by the 10-second maintenance loop).
+- Keep heartbeat acknowledgements separate from real readings and control confirmation.
+- Match captured cloud command topics with unique message IDs and destination metadata.
+- Add timestamped command/readback and connection-close diagnostics without logging secrets.
+- Clear pending diagnostics and heartbeat state when a heater reconnects.
+
 # 0.1.0
 
 - Add a standalone WRF01 legacy TLS MQTT gateway and local bootstrap endpoint.

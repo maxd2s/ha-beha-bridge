@@ -67,7 +67,13 @@ Gen 2's remote mode 3, so this add-on does not offer a Gen 2 mode selector.
 Alarm flags are not exposed as a meaningful fault sensor.
 
 Gen 1 availability follows the authenticated MQTT session and its negotiated
-keepalive, rather than Gen 2's 90-second reading interval. The last-reading
+keepalive, rather than Gen 2's 90-second reading interval. Version 0.1.1 also
+sends an empty `{}` application message with MQTT QoS 1 every 30 seconds.
+It changes no temperature, power or child-lock setting. The module's PUBACK
+confirms network delivery only. A missing acknowledgement for 15 seconds causes
+the gateway to mark that session offline and close it at the next maintenance
+check (checks run every 10 seconds). Probes defer for five seconds after a
+control command and continue through an HA MQTT outage. The last-reading
 sensor changes only on actual state reports. Pings, reconnections and cached
 retained state never refresh its timestamp. On backend reconnect HA can display
 its retained last-known state; that is not a new heater measurement. The gateway
@@ -87,13 +93,16 @@ write took about 1 ms. A diagnostic MQTT QoS 1 test received delivery
 acknowledgements in about 40 ms, but that did not guarantee an application
 status reply.
 
-An intermittent stall after reconnecting remains under investigation: power
+An intermittent stall after reconnecting was observed: power
 commands were delivered without fresh state reports; sending the existing target
 temperature restored reporting in the observed tests. That is diagnostic evidence,
 not a proven general recovery procedure. The gateway does not automatically
 rewrite a cached target, publish optimistic power state, or retry old commands.
-Empty read requests and alternate command encodings did not resolve the stall
-and are not enabled.
+Empty QoS 0 read requests and alternate command encodings did not resolve the
+stall. Version 0.1.1 uses acknowledged QoS 1 heartbeats to address the separate
+idle-session failure; these are not thermostat read requests or automatic
+recovery writes. Commands use the captured cloud topic format with a unique
+`$.mid` and a per-device `$.to`, rather than a constant `command` suffix.
 
 Timestamped logs now distinguish `Command sent` (socket write), `Command confirmed`
 (a fresh matching heater report), and connection closure with its exception type,
