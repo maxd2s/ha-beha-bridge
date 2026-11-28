@@ -79,6 +79,27 @@ child-lock position. A Gen 1 heater's entity IDs follow `beha_lan_<device_id>`;
 its transport topics are separate (`beha_gen1/...`) to avoid collisions with
 an existing Gen 2 bridge.
 
+### On/off timing investigation
+
+On the tested WRF01 5.2 / controller 1.3RC8, successful on/off commands took
+about 3.4 seconds to produce a confirming heater report. The gateway socket
+write took about 1 ms. A diagnostic MQTT QoS 1 test received delivery
+acknowledgements in about 40 ms, but that did not guarantee an application
+status reply.
+
+An intermittent stall after reconnecting remains under investigation: power
+commands were delivered without fresh state reports; sending the existing target
+temperature restored reporting in the observed tests. That is diagnostic evidence,
+not a proven general recovery procedure. The gateway does not automatically
+rewrite a cached target, publish optimistic power state, or retry old commands.
+Empty read requests and alternate command encodings did not resolve the stall
+and are not enabled.
+
+Timestamped logs now distinguish `Command sent` (socket write), `Command confirmed`
+(a fresh matching heater report), and connection closure with its exception type,
+last MQTT packet type and idle duration. Incomplete reports log only recognized
+field names. Raw MQTT topics and credential values are never logged.
+
 ## Verification
 
 On 2026-11-28, a real WRF01 5.2 heater passed HA target 19.5→20→19.5°C,

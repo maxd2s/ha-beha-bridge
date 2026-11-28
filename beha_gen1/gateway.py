@@ -153,6 +153,7 @@ class Gateway:
         self.ready = False
         self.loop = None
         self.stopping = False
+        self.pending = {}
 
     def publish(self, topic, payload, retain=True):
         if isinstance(payload, dict):
@@ -248,8 +249,14 @@ class Gateway:
         topic = ('devices/'+hid+'/messages/devicebound/command').encode()
         data = json.dumps(payload,allow_nan=False).encode()
         try:
+            sent = time.monotonic()
             writer.write(frame(0x30,len(topic).to_bytes(2,'big')+topic+data))
             await asyncio.wait_for(writer.drain(),5)
+            expected = {key: float(value) for group in payload.values() for key,value in group.items()}
+            if expected:
+                self.pending[hid] = (sent,expected)
+            LOG.info('Command sent %s fields=%s socket_ms=%.1f',hid,','.join(expected) or 'read',
+                     (time.monotonic()-sent)*1000)
         except (OSError,TimeoutError):
             writer.close()
             LOG.warning('Heater send failed; command not queued')
@@ -257,16 +264,30 @@ class Gateway:
     def reading(self, hid, body):
         try:
             state = parse_state(body)
-        except (ValueError,KeyError,TypeError,UnicodeError):
+        except (ValueError,KeyError,TypeError,UnicodeError) as exc:
+            try:
+                value=json.loads(body)
+                summary={group:[key for key in value.get(group,{})
+                    if key in ('target_temperature','current_temperature','heater_mode','child_lock')]
+                    for group in ('com.devicedrive.heater','com.beha.heater')}
+                LOG.info('Incomplete reading %s reason=%s fields=%s',hid,type(exc).__name__,summary)
+            except (ValueError,TypeError,AttributeError,UnicodeError):
+                LOG.info('Non-state message %s bytes=%d',hid,len(body))
             return
         if self.ready:
             self.publish(self.base(hid)+'/state',state)
             self.publish(self.base(hid)+'/last_reading',datetime.now(timezone.utc).isoformat())
+        pending = self.pending.get(hid)
+        if pending and all(state.get(key)==value for key,value in pending[1].items()):
+            LOG.info('Command confirmed %s elapsed_ms=%.1f',hid,(time.monotonic()-pending[0])*1000)
+            self.pending.pop(hid,None)
         LOG.info('Reading %s target=%s current=%s mode=%s lock=%s',hid,
                  state['target_temperature'],state['current_temperature'],state['heater_mode'],state['child_lock'])
 
     async def mqtt_peer(self, reader, writer):
         hid = None
+        last_packet = time.monotonic()
+        kind = None
         if len(self.peers)>=len(self.heaters)*3+4:
             writer.close()
             return
@@ -295,6 +316,7 @@ class Gateway:
             while True:
                 first,data = await asyncio.wait_for(packet(reader),timeout)
                 kind = first>>4
+                last_packet = time.monotonic()
                 if first==0x82:
                     if len(data)<5 or data[:2]==b'\x00\x00':
                         raise ValueError('Invalid subscription')
@@ -330,12 +352,14 @@ class Gateway:
                 else:
                     raise ValueError('Unsupported MQTT packet')
                 await asyncio.wait_for(writer.drain(),5)
-        except (ValueError,UnicodeError,asyncio.IncompleteReadError,TimeoutError,OSError):
-            LOG.info('Heater connection closed')
+        except (ValueError,UnicodeError,asyncio.IncompleteReadError,TimeoutError,OSError) as exc:
+            LOG.info('Heater connection closed id=%s reason=%s last_packet=%s idle_seconds=%.1f',
+                     hid if hid in self.heaters else 'unknown',type(exc).__name__,kind,time.monotonic()-last_packet)
         finally:
             if hid and self.sessions.get(hid) is writer:
                 self.sessions.pop(hid,None)
                 self.subscribed.discard(hid)
+                self.pending.pop(hid,None)
                 self.availability(hid)
             self.peers.discard(writer)
             writer.close()
@@ -442,5 +466,5 @@ async def main():
 
 
 if __name__=='__main__':
-    logging.basicConfig(level=logging.INFO,format='%(levelname)s %(message)s')
+    logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
     asyncio.run(main())

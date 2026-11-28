@@ -100,6 +100,25 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
         r,w=await self.subscribed();self.client.reset_mock()
         w.write(b'\xc0\0');await w.drain();self.assertEqual(await packet(r),(0xd0,b''))
         self.assertFalse(self.client.publish.called)
+    async def test_control_timing_requires_matching_heater_report(self):
+        r,w=await self.subscribed();self.client.reset_mock()
+        with self.assertLogs('beha_gen1',level='INFO') as logs:
+            await self.gateway.send(HID,command('power',b'OFF'))
+            await packet(r)
+            self.gateway.reading(HID,reading(mode=2))
+            self.assertIn(HID,self.gateway.pending)
+            self.gateway.reading(HID,reading(mode=0))
+        self.assertNotIn(HID,self.gateway.pending)
+        self.assertEqual(sum('Command confirmed' in line for line in logs.output),1)
+        self.assertTrue(any('socket_ms=' in line for line in logs.output))
+    async def test_partial_report_diagnostics_do_not_leak_values_or_publish_state(self):
+        self.client.reset_mock()
+        with self.assertLogs('beha_gen1',level='INFO') as logs:
+            self.gateway.reading(HID,json.dumps({'com.beha.heater':{
+                'heater_mode':'private-test-value'},'token':'private-test-token'}).encode())
+        self.assertFalse(self.client.publish.called)
+        self.assertNotIn('private-test',str(logs.output))
+        self.assertIn('heater_mode',str(logs.output))
     async def test_bootstrap_response_without_external_service(self):
         server=await asyncio.start_server(self.gateway.http_peer,'127.0.0.1',0)
         try:
