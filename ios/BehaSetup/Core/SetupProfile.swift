@@ -18,7 +18,8 @@ struct SetupProfile: Codable, Equatable {
     var password = ""
     var brokerURI = ""
     var heaters: [Heater] = []
-    enum CodingKeys: String, CodingKey { case ssid, password, heaters; case brokerURI = "broker_uri" }
+    var gen1: Gen1Settings?
+    enum CodingKeys: String, CodingKey { case ssid, password, heaters, gen1; case brokerURI = "broker_uri" }
 
     static func deviceID(_ input: String) throws -> String {
         let id = input.replacingOccurrences(of: ":", with: "").replacingOccurrences(of: "-", with: "").lowercased()
@@ -36,6 +37,7 @@ struct SetupProfile: Codable, Equatable {
             throw SetupFailure("Wi-Fi password must contain 8–63 UTF-8 bytes.")
         }
         _ = try BrokerAddress(brokerURI)
+        _ = try gen1?.validated()
         var result = self
         result.heaters = try heaters.map { Heater(name: $0.name, deviceID: try Self.deviceID($0.deviceID)) }
         guard Set(result.heaters.map(\.id)).count == result.heaters.count else {

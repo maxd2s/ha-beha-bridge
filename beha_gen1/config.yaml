@@ -1,0 +1,24 @@
+name: BEHA Gen 1 LAN Gateway
+version: "0.1.0"
+slug: beha_gen1
+description: Local TLS MQTT gateway for enrolled WRF01 heaters
+url: https://github.com/maxd2s/ha-beha-bridge
+arch: [aarch64, amd64, armv7]
+startup: services
+boot: auto
+init: false
+services: [mqtt:need]
+ports:
+  18883/tcp: 18883
+  18443/tcp: 18443
+ports_description:
+  18883/tcp: Legacy heater TLS MQTT (route heater TCP 8883 here)
+  18443/tcp: Local DeviceDrive bootstrap (route heater TCP 443 here)
+options:
+  heaters: []
+schema:
+  heaters:
+    - device_id: str
+      name: str
+      enrollment_token: password
+      cached_mqtt_password: password

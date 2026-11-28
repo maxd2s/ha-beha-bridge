@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1.5"
-    CURRENT_PROJECT_VERSION: "6"
+    MARKETING_VERSION: "0.2.2"
+    CURRENT_PROJECT_VERSION: "9"
     CODE_SIGN_STYLE: Automatic
 targets:
   BehaSetup:
@@ -39,7 +39,7 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         NSBluetoothAlwaysUsageDescription: Connect to a nearby BEHA heater to configure its existing Wi-Fi and local MQTT broker.
-        NSLocalNetworkUsageDescription: Verify your local MQTT broker and listen for fresh heater readings after setup.
+        NSLocalNetworkUsageDescription: Set up a nearby Gen 1 heater over Wi-Fi, verify your local MQTT broker and listen for fresh heater readings.
         LSSupportsOpeningDocumentsInPlace: true
         UIFileSharingEnabled: true
         CFBundleDocumentTypes:

@@ -7,13 +7,19 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		020E353CDA18954E7E4C9781 /* Gen1HeaterClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F2374DFA18D735B66727089 /* Gen1HeaterClient.swift */; };
+		2D85520FE995636E2ECAA619 /* Gen1SetupModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9F1B036C19E8BA139384C2B /* Gen1SetupModel.swift */; };
 		365BA3B7C8F6F9FEF3B4C8E8 /* ProvisioningProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F1DEF57C2D48AAFA141052 /* ProvisioningProtocol.swift */; };
 		525CF0333095A9D30FF48BDC /* Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21A352D3E18CB945D5468C02 /* Diagnostics.swift */; };
+		5792AFDD6A92E6EA80EFE2D5 /* Gen1WiFiTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91CF35A16AA74C3A93DB327B /* Gen1WiFiTransport.swift */; };
 		7387F3547AD4417F7C5D05F0 /* BluetoothLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23C6547C9C7FF8F89E909D51 /* BluetoothLink.swift */; };
 		8B6BB0D701391EACBB36774B /* EndpointMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16313489CCA944C7F8261A93 /* EndpointMap.swift */; };
 		972C03CA9CE8B4CC2D6EB145 /* SetupModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B7A0DB488FEEC882CAFB418 /* SetupModel.swift */; };
+		A2E3CCEF2E4C7CBDB5497F96 /* Gen1SetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB7E4E5BCAA296B6107E1F52 /* Gen1SetupView.swift */; };
+		B17D1263E9BA540595AF081F /* Gen1LegacyTLS.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CFB29A945890D28BD6082B6 /* Gen1LegacyTLS.swift */; };
 		B5434AB2A43A0ACEFE0662CD /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 6210108216351F5E53E19042 /* Assets.xcassets */; };
 		C87AB3D2B1674734808F9DD8 /* MQTTWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44AD830178A55E1054EFFEE0 /* MQTTWire.swift */; };
+		D7A4CE3A2D9B96B35DC67E73 /* Gen1Protocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93CF48098E69568631957F13 /* Gen1Protocol.swift */; };
 		DAFFE1D74007E4842EB1F691 /* SetupProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CCA5DDD1F122C0A16D65875 /* SetupProfile.swift */; };
 		EC54AF696643532894085BA2 /* DiagnosticStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2660801AF2E2B98C5328F297 /* DiagnosticStore.swift */; };
 		F6E5A01AC4EAFB060E6BF58C /* BehaSetupApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C7ACC12817DED8E638F0176 /* BehaSetupApp.swift */; };
@@ -30,10 +36,16 @@
 		44AD830178A55E1054EFFEE0 /* MQTTWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MQTTWire.swift; sourceTree = "<group>"; };
 		4C7ACC12817DED8E638F0176 /* BehaSetupApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BehaSetupApp.swift; sourceTree = "<group>"; };
 		6210108216351F5E53E19042 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		6F2374DFA18D735B66727089 /* Gen1HeaterClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Gen1HeaterClient.swift; sourceTree = "<group>"; };
+		91CF35A16AA74C3A93DB327B /* Gen1WiFiTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Gen1WiFiTransport.swift; sourceTree = "<group>"; };
+		93CF48098E69568631957F13 /* Gen1Protocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Gen1Protocol.swift; sourceTree = "<group>"; };
 		9CD4063812663714383E7489 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		9CFB29A945890D28BD6082B6 /* Gen1LegacyTLS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Gen1LegacyTLS.swift; sourceTree = "<group>"; };
 		A1F1DEF57C2D48AAFA141052 /* ProvisioningProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProvisioningProtocol.swift; sourceTree = "<group>"; };
 		A58DD530AA1FE24BDC4DB82B /* MQTTVerifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MQTTVerifier.swift; sourceTree = "<group>"; };
 		B38C28BC10E7CFB23A190C60 /* BehaSetup.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = BehaSetup.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B9F1B036C19E8BA139384C2B /* Gen1SetupModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Gen1SetupModel.swift; sourceTree = "<group>"; };
+		FB7E4E5BCAA296B6107E1F52 /* Gen1SetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Gen1SetupView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -43,6 +55,11 @@
 				4C7ACC12817DED8E638F0176 /* BehaSetupApp.swift */,
 				23C6547C9C7FF8F89E909D51 /* BluetoothLink.swift */,
 				2660801AF2E2B98C5328F297 /* DiagnosticStore.swift */,
+				6F2374DFA18D735B66727089 /* Gen1HeaterClient.swift */,
+				9CFB29A945890D28BD6082B6 /* Gen1LegacyTLS.swift */,
+				B9F1B036C19E8BA139384C2B /* Gen1SetupModel.swift */,
+				FB7E4E5BCAA296B6107E1F52 /* Gen1SetupView.swift */,
+				91CF35A16AA74C3A93DB327B /* Gen1WiFiTransport.swift */,
 				A58DD530AA1FE24BDC4DB82B /* MQTTVerifier.swift */,
 				1B7A0DB488FEEC882CAFB418 /* SetupModel.swift */,
 			);
@@ -73,6 +90,7 @@
 			children = (
 				21A352D3E18CB945D5468C02 /* Diagnostics.swift */,
 				16313489CCA944C7F8261A93 /* EndpointMap.swift */,
+				93CF48098E69568631957F13 /* Gen1Protocol.swift */,
 				44AD830178A55E1054EFFEE0 /* MQTTWire.swift */,
 				A1F1DEF57C2D48AAFA141052 /* ProvisioningProtocol.swift */,
 				2CCA5DDD1F122C0A16D65875 /* SetupProfile.swift */,
@@ -163,6 +181,12 @@
 				EC54AF696643532894085BA2 /* DiagnosticStore.swift in Sources */,
 				525CF0333095A9D30FF48BDC /* Diagnostics.swift in Sources */,
 				8B6BB0D701391EACBB36774B /* EndpointMap.swift in Sources */,
+				020E353CDA18954E7E4C9781 /* Gen1HeaterClient.swift in Sources */,
+				B17D1263E9BA540595AF081F /* Gen1LegacyTLS.swift in Sources */,
+				D7A4CE3A2D9B96B35DC67E73 /* Gen1Protocol.swift in Sources */,
+				2D85520FE995636E2ECAA619 /* Gen1SetupModel.swift in Sources */,
+				A2E3CCEF2E4C7CBDB5497F96 /* Gen1SetupView.swift in Sources */,
+				5792AFDD6A92E6EA80EFE2D5 /* Gen1WiFiTransport.swift in Sources */,
 				FABD2DA36CC59F0620CAF0A3 /* MQTTVerifier.swift in Sources */,
 				C87AB3D2B1674734808F9DD8 /* MQTTWire.swift in Sources */,
 				365BA3B7C8F6F9FEF3B4C8E8 /* ProvisioningProtocol.swift in Sources */,
@@ -226,7 +250,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 9;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -239,7 +263,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.1.5;
+				MARKETING_VERSION = 0.2.2;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -285,7 +309,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 9;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -304,7 +328,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.1.5;
+				MARKETING_VERSION = 0.2.2;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

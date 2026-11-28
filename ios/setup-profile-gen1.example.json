@@ -1,0 +1,11 @@
+{
+  "ssid": "Your 2.4 GHz Wi-Fi",
+  "password": "replace-with-wifi-password",
+  "broker_uri": "mqtt://heater-user:replace-with-broker-password@192.168.1.10:1883",
+  "heaters": [{"name": "Example Gen 1 room", "device_id": "021122334466"}],
+  "gen1": {
+    "bssid": "02:11:22:33:44:55",
+    "packet_destination": "192.168.1.10",
+    "certificate_sha256": "replace-with-64-hex-character-verified-device-certificate-pin"
+  }
+}

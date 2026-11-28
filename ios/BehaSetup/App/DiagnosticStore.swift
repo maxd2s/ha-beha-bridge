@@ -20,6 +20,9 @@ import UIKit
         }
         record("app_started")
     }
+    func recentGen1Join(deviceID: String) -> Gen1Acknowledgement? {
+        Gen1Resume.acknowledgement(events: report.events, deviceID: deviceID)
+    }
     func record(_ event: String, _ details: [String: String] = [:], error: Error? = nil) {
         report.record(event, details: details, error: error)
         do {

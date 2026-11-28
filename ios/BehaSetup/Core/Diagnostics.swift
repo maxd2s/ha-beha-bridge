@@ -45,11 +45,13 @@ struct DiagnosticReport: Codable {
         if events.count > 200 { events.removeFirst(events.count - 200) }
     }
     mutating func record(_ event: String, details: [String: String] = [:], error: Error? = nil) {
-        let keys: Set<String> = ["operation", "endpoint", "characteristic_uuid", "bluetooth_state", "authorization", "properties", "byte_count", "outcome", "settings_may_have_changed", "broker_acknowledged", "apply_sent", "device_id", "rssi", "firmware_supported"]
+        let keys: Set<String> = ["operation", "endpoint", "characteristic_uuid", "bluetooth_state", "authorization", "properties", "byte_count", "outcome", "settings_may_have_changed", "broker_acknowledged", "apply_sent", "device_id", "rssi", "firmware_supported", "transport", "interface", "local_ip", "heater_ip", "elapsed_seconds", "attempt"]
         var safe = details.filter { keys.contains($0.key) }.mapValues { String($0.prefix(120)) }
         if let firmware = details["firmware"] {
             safe["firmware"] = HeaterIdentity(deviceID: "", firmware: firmware).diagnosticFirmware
         }
+        if let version = details["gen1_firmware"], !version.isEmpty, version.count <= 20,
+           version.allSatisfy({ "0123456789.".contains($0) }) { safe["gen1_firmware"] = version }
         events.append(DiagnosticEvent(time: Date(), event: String(event.prefix(80)), details: safe, error: error.map(DiagnosticError.init)))
         if events.count > 200 { events.removeFirst(events.count - 200) }
     }

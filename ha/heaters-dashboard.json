@@ -36,6 +36,21 @@
               }
             }
           ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "custom:beha-thermostat-card",
+              "entity": "climate.beha_lan_112233445566",
+              "name": "Kitchen",
+              "child_lock_entity": "switch.beha_lan_112233445566_child_lock",
+              "grid_options": {
+                "columns": 12,
+                "rows": 6
+              }
+            }
+          ]
         }
       ]
     }

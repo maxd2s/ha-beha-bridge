@@ -40,7 +40,7 @@
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Connect to a nearby BEHA heater to configure its existing Wi-Fi and local MQTT broker.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Verify your local MQTT broker and listen for fresh heater readings after setup.</string>
+	<string>Set up a nearby Gen 1 heater over Wi-Fi, verify your local MQTT broker and listen for fresh heater readings.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -1,7 +1,8 @@
 # BEHA Local Setup for iPhone
 
 A native SwiftUI/CoreBluetooth helper for moving one BEHA Gen 2 heater at a time
-from the cloud to a local MQTT broker. No BEHA account, cloud API, router access,
+from the cloud to a local MQTT broker. Version 0.2.2 also contains an experimental
+Gen 1 Wi-Fi delivery/read-only inspection flow; it is not a Gen 1 migration wizard. No BEHA account, cloud API, router access,
 or third-party Swift dependencies are needed. The existing Wi-Fi SSID and password
 can stay unchanged. This is an unofficial community tool.
 
@@ -170,3 +171,90 @@ remain mandatory. The review screen distinguishes this initial 2.2 validation
 from previously proven 2.3 migrations; that initial 2.2 live check has now passed.
 Diagnostics now include a strictly numeric firmware
 label; arbitrary endpoint text and credentials are not recorded.
+
+## Gen 1 Wi-Fi experiment (0.2.2)
+
+For a working Gen 1 migration, follow the [complete migration guide](../docs/MIGRATION.md).
+An already-enrolled heater can use the [Gen 1 LAN Gateway](../beha_gen1/DOCS.md)
+without resetting Wi-Fi or changing firmware. The gateway is independent of this
+phone experiment.
+
+Gen 1 uses ESPTouch v1 Wi-Fi enrollment and a separate HTTPS `/init` token exchange,
+not Bluetooth. The phone helper deliberately stops **before `/init`**. The
+recovered SDK supplies `token`, `tz` and `dz`; a `master_url` query parameter has
+not produced a verified persistent URL override. Local HA control instead uses
+per-heater HTTPS/MQTT redirection, verified through a full power cycle and local
+credential adoption on WRF01 5.2 / controller 1.3RC8.
+
+### What the phone flow has actually proved
+
+- ESPTouch unicast from a physical iPhone delivered Wi-Fi to a real WRF01 5.2
+  heater in six seconds. Full MAC/IP acknowledgement and router association matched.
+- Final enrollment required a separate `/init` exchange during setup. That write
+  is not implemented by the published phone flow; Wi-Fi delivery alone can expire.
+- The phone's subsequent firmware check encountered connection-refused/legacy TLS
+  issues. Do not equate its error with rejected Wi-Fi credentials.
+- The same pinned SecureTransport reader succeeded against the real heater on
+  macOS. The phone's complete HTTPS review flow remains unverified on hardware.
+- Fixtures verify ESPTouch encoding, HTTP bounds, pin rejection, acknowledgement
+  recovery and bounded connection-refused retries. Simulator BLE is unavailable.
+
+### Experimental setup
+
+Apple's Multicast Networking entitlement was unavailable to the Personal Team
+used for testing. This flow uses ordinary unicast UDP from the phone to a
+consenting computer on the same subnet; it does not claim that entitlement or
+use private iOS APIs. See [Apple's local-network guidance](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
+
+Copy [the Gen 1 profile example](setup-profile-gen1.example.json) outside the
+repository. Supply the real 2.4 GHz AP BSSID, the receiver's private IPv4 address
+and the verified SHA-256 of the heater's HTTPS leaf certificate. The top-level
+broker field is retained for profile compatibility; this experiment does not
+write it to a Gen 1 heater. Existing profiles without `gen1` keep the Gen 2 flow.
+
+On the receiver computer:
+
+```sh
+python3 tools/gen1_packet_receiver.py --bind 192.168.1.10
+```
+
+This bounded UDP 7001 receiver acknowledges a random preflight nonce and discards
+all other packets. It neither decodes credentials nor invents heater replies.
+**Do not capture packet lengths: ESPTouch encodes Wi-Fi credentials in them.**
+
+On the phone, import the private profile, manually join the chosen 2.4 GHz Wi-Fi,
+select the heater and close the official BEHA app. Only attempt setup if final
+enrollment/recovery is already prepared. Near a heater in its Wi-Fi setup window,
+open **Gen 1 Wi-Fi test**, confirm Wi-Fi and tap **Test Gen 1 Wi-Fi enrolment**.
+Keep the helper foregrounded. It verifies receiver reachability, sends for up to
+90 seconds and accepts only a matching full-MAC acknowledgement from the same
+subnet. Success stops at **Wi-Fi verified · review**; it is not local MQTT success.
+
+Stop/backgrounding cancels the flow. The helper cannot read the actual SSID/BSSID,
+so it asks the user to confirm Wi-Fi. It never writes a token, broker override or
+firmware, and never changes the firewall. Use official enrollment for the supported
+migration path instead of treating this experimental flow as a complete replacement.
+
+### Legacy HTTPS and diagnostics
+
+The WRF01 reader uses TLS 1.2 and the device's legacy RSA cipher suites through
+SecureTransport, with an exact certificate pin checked before sending HTTP. It
+is limited to read-only requests to a private on-subnet address. A unique TLS
+session identity prevents cached sessions bypassing a fresh pin check. The total
+connect/handshake/read deadline is 15 seconds. This compatibility path does not
+change broker/cloud or Gen 2 TLS validation.
+
+`NSPOSIXErrorDomain` 61 means TCP connection refused, before any TLS exchange.
+Version 0.2.2 retries only that read failure, after 2/4/6 seconds. It does not retry
+writes, certificate failures, generic timeouts or permission failures. **Retry
+firmware check** may reuse a recent full-MAC acknowledgement for up to 24 hours;
+that is not new discovery, and a new enrollment attempt invalidates it.
+
+WRF01 `/client?command=status` can return invalid JSON due to an unescaped nested
+error string. That parse error is not proof of failed Wi-Fi or failed TLS. The
+Python diagnostic tool reports failure rather than claiming an enrollment result.
+
+Diagnostics omit credentials, packet lengths, raw replies and request URLs.
+The development launch argument `--setup-profile Filename.beha-setup` loads a
+private file already in the app's Documents directory; it does not embed secrets
+in the binary. The source file remains until its owner deletes it.

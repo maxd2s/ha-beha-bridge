@@ -1,6 +1,7 @@
 # Provision a BEHA Gen 2 heater for local MQTT
 
-Experimental utility; verified on one Gen 2 heater running firmware 2.3. It uses
+Python BLE utility verified on Gen 2 firmware 2.3. The iPhone path is also
+verified on 2.2 and 2.3; see the [complete Gen 1/Gen 2 migration guide](../docs/MIGRATION.md). It uses
 the firmware's broker override, not modified firmware. IDs, Wi-Fi credentials and
 broker settings are supplied by the operator; nothing is tied to a particular home.
 

@@ -6,7 +6,11 @@
 
 THIS IS NOT OFFICIAL BEHA ADD-ON
 
-## New: local LAN control
+## Local LAN control
+
+**Start with the [Gen 1 and Gen 2 migration guide](docs/MIGRATION.md).** It covers
+identification, credentials, provisioning, router rules, the shared dashboard and
+verification with internet blocked.
 
 **BEHA LAN Bridge** is available alongside the original cloud bridge. On supported
 Gen 2 heaters it reads physical dial changes directly over local MQTT and controls
@@ -32,6 +36,12 @@ child-lock and all five control-mode writes with fresh heater readback.
 Cold boot without WAN remains unverified. Each heater must be provisioned
 individually before its LAN entities become available. The cloud bridge below
 can continue serving heaters that have not migrated.
+
+Gen 1 WRF01 heaters have a separate [BEHA Gen 1 LAN Gateway](beha_gen1/DOCS.md).
+It uses heater-specific router redirection into a local TLS MQTT endpoint and
+provides temperature, on/off and child-lock controls in HA without forwarding
+commands to the cloud. This is a different setup from Gen 2 BLE provisioning;
+see its documentation for credential, routing and verification requirements.
 
 ## Original cloud bridge
 

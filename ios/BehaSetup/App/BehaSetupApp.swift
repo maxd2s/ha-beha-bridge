@@ -4,10 +4,23 @@ import UniformTypeIdentifiers
 @main struct BehaSetupApp: App {
     @StateObject private var model = SetupModel()
     @Environment(\.scenePhase) private var scenePhase
+    @State private var loadedLaunchProfile = false
     var body: some Scene {
         WindowGroup {
             SetupView(model: model, bluetooth: model.bluetooth)
                 .onOpenURL { model.importProfile($0) }
+                .task {
+                    guard !loadedLaunchProfile else { return }; loadedLaunchProfile = true
+                    let arguments = ProcessInfo.processInfo.arguments
+                    if let index = arguments.firstIndex(of: "--setup-profile"), arguments.indices.contains(index + 1) {
+                        let name = arguments[index + 1]
+                        // Development install convenience: filenames in this app's Documents only.
+                        if !name.contains("/"), !name.contains("\\"), name.hasSuffix(".beha-setup") {
+                            let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                            model.importProfile(folder.appendingPathComponent(name))
+                        }
+                    }
+                }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .background { model.backgrounded() }
                 }
@@ -27,7 +40,7 @@ struct SetupView: View {
                 Section {
                     Label("Move one heater at a time", systemImage: "radiator")
                         .font(.headline)
-                    Text("Keep your existing Wi-Fi. This helper connects the heater directly to your local MQTT broker for Home Assistant.")
+                    Text(model.profile.gen1 == nil ? "Keep your existing Wi-Fi. This helper connects the heater directly to your local MQTT broker for Home Assistant." : "Gen 1 Wi-Fi enrolment test. Verify the network connection before investigating local MQTT setup.")
                     Button("Import setup file", systemImage: "square.and.arrow.down") { importing = true }
                         .disabled(model.busy)
                 }
@@ -61,28 +74,38 @@ struct SetupView: View {
                         .font(.body.monospaced()).disabled(model.busy || model.identity != nil)
                 }
 
-                Section("3 · Bluetooth setup") {
-                    Text("Stand near the heater and close the BEHA app. Put only the selected heater into Gen 2 setup mode: turn down past 5° → 0 → flashing rES, keep turning until rES scrolls, then wait for Gn.2 followed by 22° and Bluetooth.")
-                    Text("Resetting clears Wi-Fi settings. Have the correct network credentials ready first. If iPhone pairing fails after a reset, forget only that heater’s BEHA pairing in Bluetooth settings.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Text(bluetooth.status).font(.callout)
-                    Button(bluetooth.scanning ? "Stop searching" : "Find nearby heaters", systemImage: "antenna.radiowaves.left.and.right") {
-                        if bluetooth.scanning { bluetooth.stopScan() } else { bluetooth.scan() }
-                    }.disabled(!bluetooth.available || model.busy || model.identity != nil)
-                    if bluetooth.scanning { ProgressView("Searching…") }
-                    ForEach(bluetooth.nearby) { heater in
-                        Button {
-                            model.inspect(heater)
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(heater.name).font(.body.monospaced())
-                                    Text("Verify identity · \(heater.rssi) dBm").font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer(); Image(systemName: "chevron.right")
-                            }
-                        }.disabled(model.busy || model.identity != nil)
+                if model.profile.gen1 != nil {
+                    Section("3 · Gen 1 Wi-Fi setup") {
+                        NavigationLink("Open Gen 1 Wi-Fi test") { Gen1SetupView(setup: model) }
+                            .disabled(model.busy || model.expectedID.isEmpty)
+                        Text("Uses Wi-Fi enrolment instead of Bluetooth. Experimental; stops for review before a server override.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
+                } else {
+                    Section("3 · Bluetooth setup") {
+                        Text("Stand near the heater and close the BEHA app. Put only the selected heater into Gen 2 setup mode: turn down past 5° → 0 → flashing rES, keep turning until rES scrolls, then wait for Gn.2 followed by 22° and Bluetooth.")
+                        Text("Resetting clears Wi-Fi settings. Have the correct network credentials ready first. If iPhone pairing fails after a reset, forget only that heater’s BEHA pairing in Bluetooth settings.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text(bluetooth.status).font(.callout)
+                        Button(bluetooth.scanning ? "Stop searching" : "Find nearby heaters", systemImage: "antenna.radiowaves.left.and.right") {
+                            if bluetooth.scanning { bluetooth.stopScan() } else { bluetooth.scan() }
+                        }.disabled(!bluetooth.available || model.busy || model.identity != nil)
+                        if bluetooth.scanning { ProgressView("Searching…") }
+                        ForEach(bluetooth.nearby) { heater in
+                            Button {
+                                model.inspect(heater)
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading) {
+                                        Text(heater.name).font(.body.monospaced())
+                                        Text("Verify identity · \(heater.rssi) dBm").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer(); Image(systemName: "chevron.right")
+                                }
+                            }.disabled(model.busy || model.identity != nil)
+                        }
+                    }
+
                 }
 
                 if let identity = model.identity {
@@ -134,7 +157,7 @@ struct SetupView: View {
                 }
 
                 Section {
-                    Text("Gen 2 firmware 2.3 only. Bluetooth is needed for setup; normal control uses Wi-Fi. This app does not change your router, block internet access, or flash firmware.")
+                    Text("Gen 2 firmware 2.2 and 2.3 use Bluetooth setup. Gen 1 has an experimental Wi-Fi enrolment test. This app does not change your router, block internet access, or flash firmware.")
                         .font(.caption).foregroundStyle(.secondary)
                     Button("Clear credentials from memory", role: .destructive) { model.clearCredentials() }
                         .disabled(model.busy)
