@@ -1,3 +1,13 @@
+# 0.1.3
+
+- Retry an unconfirmed power/lock command once on the same connection; cancel
+  the retry when confirmed, superseded by another command, or disconnected.
+
+- Remove the temperature companion write from power and child-lock commands.
+  Gen 1 temperature writes force Heat and can conflict with an Off request.
+  The existing `enable_notify` method supplies fresh confirmation without
+  changing unrelated settings.
+
 # 0.1.2
 
 - Request an immediate confirmed report with the controller's existing

@@ -248,18 +248,11 @@ class Gateway:
         except (ValueError,UnicodeError):
             LOG.warning('Invalid control command rejected')
             return
-        if kind in ('power','hvac_mode','child_lock'):
-            state=self.snapshots.get(hid)
-            if (state and state['heater_mode'] in (0,2) and
-                    5<=state['target_temperature']<=30 and
-                    state['target_temperature']*2==round(state['target_temperature']*2)):
-                settings={'heater_mode':str(state['heater_mode'])}
-                settings.update(payload['com.beha.heater'])
-                payload={'com.devicedrive.heater':{'target_temperature':str(state['target_temperature'])},
-                         'com.beha.heater':settings}
+        # Temperature writes force Gen 1 into Heat. Do not resend a snapshot
+        # alongside power/lock commands; enable_notify supplies their readback.
         self.schedule(self.send(hid,payload,self.sessions.get(hid)))
 
-    async def send(self, hid, payload, expected_writer=None):
+    async def send(self, hid, payload, expected_writer=None, retry=False):
         writer = self.sessions.get(hid)
         if (not writer or writer.is_closing() or hid not in self.subscribed or
                 (expected_writer is not None and writer is not expected_writer)):
@@ -277,12 +270,24 @@ class Gateway:
             await asyncio.wait_for(writer.drain(),5)
             expected = {key: float(value) for group in payload.values() for key,value in group.items()}
             if expected:
-                self.pending[hid] = (sent,expected)
+                self.pending[hid] = pending = (sent,expected)
+                if not retry and 'target_temperature' not in expected:
+                    self.schedule(self.retry_control(hid,payload,writer,pending))
             LOG.info('Command sent %s fields=%s socket_ms=%.1f',hid,','.join(expected) or 'read',
                      (time.monotonic()-sent)*1000)
         except (OSError,TimeoutError):
             writer.close()
             LOG.warning('Heater send failed; command not queued')
+
+    async def retry_control(self, hid, payload, writer, pending):
+        # WRF01 can miss a command while forwarding a status over its UART.
+        # Retry once, only while this exact request is still unconfirmed on
+        # the same connection. A newer command or reconnect cancels it.
+        await asyncio.sleep(1.25)
+        if (self.ready and self.sessions.get(hid) is writer and
+                self.pending.get(hid) is pending):
+            LOG.info('Retrying unconfirmed control %s',hid)
+            await self.send(hid,payload,writer,retry=True)
 
     def reading(self, hid, body):
         try:

@@ -131,20 +131,17 @@ Two distinct failures were observed: DHCP renewal broke the network session
 even on a live connection. Setting the existing target still returned a full
 report immediately.
 
-Version 0.1.1 sends power/child-lock commands together with the target from the
-latest valid report on the **same uninterrupted MQTT session**. Child-lock
-commands also include the confirmed power mode so locking an Off heater does
-not turn it on. This is a companion write during an explicit user control
-request, not a periodic target write or an automatic recovery loop. New physical
-dial reports replace the snapshot. HA state still changes only after a matching
-heater report.
+Versions 0.1.1–0.1.2 paired power/child-lock commands with the last confirmed
+target. **Version 0.1.3 removes that workaround:** controller temperature writes
+force Heat and can conflict with Off. Power and lock now write only the requested
+setting plus `enable_notify` for fresh readback. They do not resend a temperature
+or overwrite another setting from an older snapshot. An unconfirmed power/lock
+request is retried once after 1.25 seconds on the same live connection. A newer
+command or matching report cancels that retry. Temperature writes are not retried.
 
-Snapshots are discarded on disconnect/reconnect; commands prepared for an old
-connection cannot be sent to a replacement connection. If a valid snapshot is
-not yet available, the mode-only command is used with `enable_notify`. Version
-0.1.1 could require a deliberate target write or physical reading after restart.
-Version 0.1.2's subscription read establishes current state without that write;
-the gateway never recovers by replaying a stale retained HA target.
+Commands prepared for an old connection cannot be sent to a replacement
+connection. The subscription read establishes current state without changing
+settings; the gateway never recovers by replaying a stale retained HA target.
 
 Empty read requests, alternate scalar encodings and periodic application
 heartbeats did not resolve these failures and are not enabled. Commands use the
