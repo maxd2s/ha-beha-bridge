@@ -29,7 +29,8 @@ is required once a heater has been provisioned to your broker.
    Until fresh local telemetry arrives, its LAN entities remain unavailable.
 6. Use the new LAN climate entity on your dashboard. Disable the old cloud climate
    entity for that heater to prevent accidental cloud commands. Other heaters can
-   remain on the cloud bridge during migration.
+   remain on the cloud bridge during migration. Once all heaters are local,
+   [remove the cloud app and its old records](../docs/CLOUD_REMOVAL.md).
 
 `auto_discover: true` also accepts valid BEHA telemetry from unlisted device IDs
 on this broker. Configured names still take precedence. Use a trusted private broker.

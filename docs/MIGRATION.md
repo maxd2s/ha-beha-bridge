@@ -241,3 +241,11 @@ no automatic cloud-restore operation; use official enrollment if required.
 The tested versions and evidence are in [Gen 1 documentation](../beha_gen1/DOCS.md),
 [Gen 2 protocol notes](../beha_lan/PROTOCOL.md), and [iPhone notes](../ios/README.md).
 Neither migration requires modified firmware.
+
+## Finish a local-only installation
+
+Once every heater passes the checks above, [remove the cloud app and its old
+MQTT entities](CLOUD_REMOVAL.md). Keep Mosquitto, the required local apps, their
+persistent credentials, the dashboard and per-heater routing/isolation rules.
+The cloud option remains available in this repository for separate installations;
+it is not needed for local operation.

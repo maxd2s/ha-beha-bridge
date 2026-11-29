@@ -1,4 +1,7 @@
-# Changelog
+# Cloud app changelog
+
+For local releases, see [Gen 2](beha_lan/CHANGELOG.md) and
+[Gen 1](beha_gen1/CHANGELOG.md). Setup options are in [the README](README.md).
 
 ## [1.2.0] - 2026-11-26
 

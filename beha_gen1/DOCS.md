@@ -79,74 +79,26 @@ child-lock position. A Gen 1 heater's entity IDs follow `beha_lan_<device_id>`;
 its transport topics are separate (`beha_gen1/...`) to avoid collisions with
 an existing Gen 2 bridge.
 
-### On/off timing investigation
+### Command confirmation and timing
 
-**Version 0.1.2 requests immediate status using the existing firmware method
-`{"com.beha.heater":{"enable_notify":[1]}}`.** It is added to control messages
-after their settings, and sent alone once after a successful MQTT subscription.
-The argument is a JSON array containing an integer number of seconds, not a
-boolean or a string. The controller processes the method after target/mode/lock
-and queues a status event immediately. No periodic poll or firmware patch is used.
+Use gateway **0.1.3 or later**. Power and child-lock commands change only their
+requested setting. They must not resend the current target: Gen 1 temperature
+writes force Heat and can conflict with an Off request. The temperature companion
+write used in 0.1.1–0.1.2 has been removed.
 
-Live measurements with WAN blocked fell from about 3.4 seconds to 0.405–0.411
-seconds from gateway send to matching report (0.48–0.50 seconds through HA).
-The subscription read returned Off / 18°C / unlocked without setting any controls.
-The native delayed report can still arrive later. Both are real heater reports;
-neither MQTT delivery nor a cached value is treated as confirmation. These timings
-measure application readback, not physical relay switching.
+Each control includes the existing firmware method `enable_notify: [1]` to request
+an immediate status report. A read-only request also runs once after MQTT
+subscription. Neither operation invents a state or replays a cached target.
+An unconfirmed power/lock request is retried once after 1.25 seconds on the same
+connection; a matching report, newer command or reconnect cancels that retry.
+Temperature commands are not retried automatically.
 
-Static analysis of controller 1.3RC8 found mode and target changes calling the
-status timer function at `0x2d1fc`, which starts a 3000 ms timer. Its JSON parser
-at `0x32790` accepts `enable_notify` as an array, queues event `0x18`, and the event
-handler at `0x2cac0` queues event `5` (SEND_STATUS). This provides a supported
-application path around the reporting delay. Analysis uses application base
-`0x1f000`; addresses are specific to this controller image.
-
-The vendor controller download contains a Nordic DFU signed command with a
-64-byte ECDSA P-256/SHA-256 signature and a SHA-256 hash matching the extracted
-132996-byte application. Modifying the application would invalidate that signed
-hash. Bootloader signature enforcement and physical recovery have not been tested.
-The working solution above leaves both heater firmware components unchanged.
-
-Earlier investigation (gateway 0.1.1):
-
-On the tested WRF01 5.2 / controller 1.3RC8, successful on/off commands took
-about 3.4 seconds to produce a confirming heater report. The gateway socket
-write took about 1 ms. A diagnostic MQTT QoS 1 test received delivery
-acknowledgements in about 40 ms, but that did not guarantee an application
-status reply.
-
-A further bounded comparison tested compact JSON, LF/CRLF endings, a trailing
-serial EOT byte, and a shorter MQTT topic against the normal format. All produced
-matching reports in about 3.4 seconds on the tested heater. None is enabled in
-production. Debug logging was reported as enabled, but the attempted HTTP setup
-command was rejected; no supported network switch for it was established.
-These observations do not distinguish physical relay timing from reporting delay.
-The shared dashboard shows pending power/lock feedback immediately, while
-keeping actual state dependent on heater reports. That UI change alone did not
-reduce the confirmation interval; the 0.1.2 method above does.
-
-Two distinct failures were observed: DHCP renewal broke the network session
-(see below), and mode-only commands could go unanswered after application idle
-even on a live connection. Setting the existing target still returned a full
-report immediately.
-
-Versions 0.1.1–0.1.2 paired power/child-lock commands with the last confirmed
-target. **Version 0.1.3 removes that workaround:** controller temperature writes
-force Heat and can conflict with Off. Power and lock now write only the requested
-setting plus `enable_notify` for fresh readback. They do not resend a temperature
-or overwrite another setting from an older snapshot. An unconfirmed power/lock
-request is retried once after 1.25 seconds on the same live connection. A newer
-command or matching report cancels that retry. Temperature writes are not retried.
-
-Commands prepared for an old connection cannot be sent to a replacement
-connection. The subscription read establishes current state without changing
-settings; the gateway never recovers by replaying a stale retained HA target.
-
-Empty read requests, alternate scalar encodings and periodic application
-heartbeats did not resolve these failures and are not enabled. Commands use the
-captured cloud topic format with a unique `$.mid` and per-device `$.to`. The
-tested WRF01 subscribes at QoS 0, and controls are sent at QoS 0.
+Live gateway-to-report measurements were about 0.4 seconds; HA requests normally
+confirmed around 0.5 seconds. The firmware's delayed report may also arrive about
+three seconds later. These are measured readback times, not guarantees of physical
+relay timing. See [investigation evidence](../docs/GEN1_INVESTIGATION.md) for the
+firmware timer, earlier failed approaches and signed firmware analysis. No firmware
+modification is required.
 
 ### DHCP renewal can look like sleep
 
@@ -176,27 +128,18 @@ field names. Raw MQTT topics and credential values are never logged.
 
 ## Verification
 
-Version 0.1.1's combined-command test preserved an 18°C target through off/on
-and lock/unlock while Off. After three minutes with no setting writes, Off was
-confirmed in 3.46 seconds and On in 3.65 seconds, without a separate temperature
-command before either action. The device retained its infinite DHCP lease and
-WAN block. The finite-lease failure was separately reproduced by shortening the
-lease to two minutes, causing failure at the one-minute renewal. These are bounded
-tests on the firmware above, not a claim of long-term verification on every Gen 1.
+On the tested WRF01 5.2 / controller 1.3RC8, local target changes, off/on,
+child lock and physical wheel feedback passed with WAN blocked. A normal heater
+power cycle reached the local bootstrap endpoint, then authenticated to local
+MQTT; gateway restart also recovered without a cloud connection.
 
-On 2026-11-28, a real WRF01 5.2 heater passed HA target 19.5→20→19.5°C,
-climate off/on, and lock/unlock with WAN blocked throughout. Firmware and Wi-Fi
-enrollment were unchanged. A physical wheel change to 20.5°C reached HA without a command from the gateway.
-Stopping the add-on made the climate unavailable; restarting it allowed the
-heater to reconnect automatically and a new 20.5°C command/readback succeeded.
-A subsequent full heater power cycle with WAN blocked reached the local
-bootstrap endpoint, established a new TLS MQTT session to HA and reported the
-preserved 20.5°C target. No Mac listener or cloud connection was involved. After another gateway restart,
-the heater authenticated with the generated local credential and confirmed an
-HA command again; the imported cloud credential was no longer required for that
-session.
+Gateway 0.1.3 additionally passed repeated On/Off changes and lock/unlock while
+Off, preserving the target and remaining Off after the later delayed reports.
+These are bounded checks on the listed firmware, not verification of every Gen 1
+model. Repeat the [migration checklist](../docs/MIGRATION.md#verification-checklist-and-recovery)
+for each heater.
 
-Run `python -m unittest tests.test_gen1_gateway` for parser bounds, credential
-persistence, MQTT identity isolation, real socket command/readback, bootstrap,
-retained-command rejection, and reading-age behavior. Tests do not contact a
-heater or cloud service.
+Run `python -m unittest discover -s tests -p 'test_gen1_gateway.py'` for parser
+bounds, credential persistence, MQTT identity isolation, socket command/readback,
+bootstrap, retained-command rejection, reading age and bounded retry behavior.
+Tests do not contact a heater or cloud service.
