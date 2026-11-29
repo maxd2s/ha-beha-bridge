@@ -179,7 +179,7 @@ class Gateway:
         def config(component, key, data):
             self.publish('homeassistant/'+component+'/'+key+'/config', data)
         device = {'identifiers':['beha_gen1_gateway'], 'name':'BEHA Gen 1 Gateway',
-                  'manufacturer':'Community', 'model':'WRF01 local gateway', 'sw_version':'0.1.1'}
+                  'manufacturer':'Community', 'model':'WRF01 local gateway', 'sw_version':'0.1.2'}
         config('binary_sensor', 'beha_gen1_gateway_health', {
             'device':device, 'name':'Health', 'unique_id':'beha_gen1_gateway_health',
             'default_entity_id':'binary_sensor.beha_gen1_gateway_health',
@@ -265,7 +265,12 @@ class Gateway:
                 (expected_writer is not None and writer is not expected_writer)):
             return
         topic = device_topic(hid)
-        data = json.dumps(payload,allow_nan=False).encode()
+        # Controller 1.3RC8 normally defers status for 3000 ms. Its existing
+        # enable_notify method queues a fresh report after processing settings.
+        # Keep this method out of expected settings; it is a JSON argument array.
+        wire_payload = dict(payload)
+        wire_payload['com.beha.heater'] = dict(payload.get('com.beha.heater', {}), enable_notify=[1])
+        data = json.dumps(wire_payload,allow_nan=False).encode()
         try:
             sent = time.monotonic()
             writer.write(frame(0x30,len(topic).to_bytes(2,'big')+topic+data))
@@ -358,6 +363,9 @@ class Gateway:
                         self.subscribed.add(hid)
                         self.availability(hid)
                         LOG.info('Heater subscribed %s qos=%s',hid,','.join(str(code) for code in codes if code!=128))
+                        # A one-shot read establishes fresh state without replaying
+                        # a retained target or changing power/child lock.
+                        self.schedule(self.send(hid,{},writer))
                 elif kind==3:
                     topic,pos=field(data,0)
                     qos=(first>>1)&3

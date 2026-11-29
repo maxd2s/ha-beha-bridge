@@ -1,3 +1,12 @@
+# 0.1.2
+
+- Request an immediate confirmed report with the controller's existing
+  `enable_notify: [1]` method after controls. Kitchen's measured HA round trip
+  dropped from about 3.4 seconds to about 0.5 seconds, without heater firmware changes.
+- Request a fresh status once after MQTT subscription, without setting the target,
+  power or child lock. This establishes current state after a gateway restart.
+- Keep actual readback, bounded sends, per-session snapshots and WAN isolation.
+
 # 0.1.1
 
 - Document the WRF01 5.2 DHCP-renewal failure, controlled reproduction and

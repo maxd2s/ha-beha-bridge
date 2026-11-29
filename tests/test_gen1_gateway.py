@@ -68,7 +68,22 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
         r,w,data=await self.peer();self.assertEqual(data,b'\0\0')
         w.write(frame(0x82,b'\0\1'+string(('devices/'+HID+'/messages/devicebound/#').encode())+b'\1'));await w.drain()
         self.assertEqual(await asyncio.wait_for(packet(r),1),(0x90,b'\0\1\1'))
+        first,data=await packet(r);topic,pos=field(data,0)
+        self.assertEqual(first,0x30)
+        self.assertEqual(json.loads(data[pos:]),{'com.beha.heater':{'enable_notify':[1]}})
         return r,w
+    async def test_subscription_read_never_invents_state_or_mutates_settings(self):
+        r,w=await self.subscribed()
+        self.assertNotIn(HID,self.gateway.snapshots)
+        self.assertNotIn(HID,self.gateway.pending)
+        self.assertFalse(any(c.args[0].endswith('/state') or c.args[0].endswith('/last_reading')
+                             for c in self.client.publish.call_args_list))
+        original=command('power',b'OFF')
+        await self.gateway.send(HID,original)
+        await packet(r)
+        self.assertEqual(original,{'com.beha.heater':{'heater_mode':'0'}})
+        self.assertEqual(self.gateway.pending[HID][1],{'heater_mode':0})
+
     async def test_bad_credentials_cannot_replace_valid_session(self):
         r,w=await self.subscribed();original=self.gateway.sessions[HID]
         _,bad,data=await self.peer(b'wrong');self.assertEqual(data,b'\0\5')
@@ -79,7 +94,7 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
         r,w=await self.subscribed();self.client.reset_mock()
         self.gateway.backend_message('beha_gen1/'+HID+'/target/set',b'20',False,time.monotonic())
         first,data=await asyncio.wait_for(packet(r),1);topic,pos=field(data,0)
-        self.assertEqual(first,0x30);self.assertEqual(json.loads(data[pos:]),command('target',b'20'))
+        self.assertEqual(first,0x30);self.assertEqual(json.loads(data[pos:]),{'com.devicedrive.heater':{'target_temperature':'20.0'},'com.beha.heater':{'enable_notify':[1]}})
         self.assertFalse(any(c.args[0].endswith('/state') for c in self.client.publish.call_args_list))
         w.write(frame(0x32,string(('devices/'+HID+'/messages/events/secret-header').encode())+b'\0\7'+reading(20)));await w.drain()
         self.assertEqual(await asyncio.wait_for(packet(r),1),(0x40,b'\0\7'))
@@ -123,7 +138,7 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
             props=parse_qs(topic.decode()[len(prefix):])
             self.assertEqual(props['$.to'],['/devices/'+HID+'/messages/devicebound'])
             ids.append(uuid.UUID(props['$.mid'][0]))
-            self.assertEqual(json.loads(data[pos:]),command('power',mode))
+            self.assertEqual(json.loads(data[pos:]),{'com.beha.heater':{'heater_mode':'0' if mode==b'OFF' else '2','enable_notify':[1]}})
         self.assertNotEqual(*ids)
     async def test_new_connection_discards_pending_command(self):
         r,w=await self.subscribed()
@@ -142,16 +157,19 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
         r,w,_=await self.peer()
         w.write(frame(0x82,b'\0\1'+string(('devices/'+HID+'/messages/devicebound/#').encode())+b'\0'))
         await w.drain();self.assertEqual(await packet(r),(0x90,b'\0\1\0'))
+        first,data=await packet(r);_,pos=field(data,0)
+        self.assertEqual(first,0x30)
+        self.assertEqual(json.loads(data[pos:]),{'com.beha.heater':{'enable_notify':[1]}})
         await self.gateway.send(HID,command('power',b'OFF'))
         first,data=await packet(r);topic,pos=field(data,0)
         self.assertEqual(first,0x30)
-        self.assertEqual(json.loads(data[pos:]),command('power',b'OFF'))
+        self.assertEqual(json.loads(data[pos:]),{'com.beha.heater':{'heater_mode':'0','enable_notify':[1]}})
     async def test_power_keeps_session_confirmed_target_and_waits_for_report(self):
         r,w=await self.subscribed();self.gateway.reading(HID,reading(18));self.client.reset_mock()
         self.gateway.backend_message('beha_gen1/'+HID+'/power/set',b'OFF',False,time.monotonic())
         first,data=await packet(r);topic,pos=field(data,0)
         self.assertEqual(json.loads(data[pos:]),{'com.devicedrive.heater':{'target_temperature':'18'},
-                         'com.beha.heater':{'heater_mode':'0'}})
+                         'com.beha.heater':{'heater_mode':'0','enable_notify':[1]}})
         self.assertEqual(self.gateway.snapshots[HID]['heater_mode'],2)
         self.assertFalse(self.client.publish.called)
     async def test_child_lock_preserves_off_mode_and_latest_physical_target(self):
@@ -160,14 +178,14 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
         self.gateway.backend_message('beha_gen1/'+HID+'/child_lock/set',b'ON',False,time.monotonic())
         first,data=await packet(r);topic,pos=field(data,0);body=json.loads(data[pos:])
         self.assertEqual(body,{'com.devicedrive.heater':{'target_temperature':'20.5'},
-                             'com.beha.heater':{'heater_mode':'0','child_lock':'1'}})
+                             'com.beha.heater':{'heater_mode':'0','child_lock':'1','enable_notify':[1]}})
         self.assertEqual(self.gateway.snapshots[HID]['child_lock'],0)
         self.assertFalse(self.client.publish.called)
     async def test_unusable_target_is_not_resent_with_power(self):
         r,w=await self.subscribed();self.gateway.reading(HID,reading(0,mode=0))
         self.gateway.backend_message('beha_gen1/'+HID+'/power/set',b'ON',False,time.monotonic())
         first,data=await packet(r);topic,pos=field(data,0)
-        self.assertEqual(json.loads(data[pos:]),command('power',b'ON'))
+        self.assertEqual(json.loads(data[pos:]),{'com.beha.heater':{'heater_mode':'2','enable_notify':[1]}})
     async def test_command_from_replaced_session_is_not_sent_to_new_connection(self):
         r,w=await self.subscribed();original=self.gateway.sessions[HID]
         new_r,new_w=await self.subscribed()

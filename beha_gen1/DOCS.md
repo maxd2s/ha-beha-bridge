@@ -81,6 +81,35 @@ an existing Gen 2 bridge.
 
 ### On/off timing investigation
 
+**Version 0.1.2 requests immediate status using the existing firmware method
+`{"com.beha.heater":{"enable_notify":[1]}}`.** It is added to control messages
+after their settings, and sent alone once after a successful MQTT subscription.
+The argument is a JSON array containing an integer number of seconds, not a
+boolean or a string. The controller processes the method after target/mode/lock
+and queues a status event immediately. No periodic poll or firmware patch is used.
+
+Live measurements with WAN blocked fell from about 3.4 seconds to 0.405–0.411
+seconds from gateway send to matching report (0.48–0.50 seconds through HA).
+The subscription read returned Off / 18°C / unlocked without setting any controls.
+The native delayed report can still arrive later. Both are real heater reports;
+neither MQTT delivery nor a cached value is treated as confirmation. These timings
+measure application readback, not physical relay switching.
+
+Static analysis of controller 1.3RC8 found mode and target changes calling the
+status timer function at `0x2d1fc`, which starts a 3000 ms timer. Its JSON parser
+at `0x32790` accepts `enable_notify` as an array, queues event `0x18`, and the event
+handler at `0x2cac0` queues event `5` (SEND_STATUS). This provides a supported
+application path around the reporting delay. Analysis uses application base
+`0x1f000`; addresses are specific to this controller image.
+
+The vendor controller download contains a Nordic DFU signed command with a
+64-byte ECDSA P-256/SHA-256 signature and a SHA-256 hash matching the extracted
+132996-byte application. Modifying the application would invalidate that signed
+hash. Bootloader signature enforcement and physical recovery have not been tested.
+The working solution above leaves both heater firmware components unchanged.
+
+Earlier investigation (gateway 0.1.1):
+
 On the tested WRF01 5.2 / controller 1.3RC8, successful on/off commands took
 about 3.4 seconds to produce a confirming heater report. The gateway socket
 write took about 1 ms. A diagnostic MQTT QoS 1 test received delivery
@@ -93,9 +122,9 @@ matching reports in about 3.4 seconds on the tested heater. None is enabled in
 production. Debug logging was reported as enabled, but the attempted HTTP setup
 command was rejected; no supported network switch for it was established.
 These observations do not distinguish physical relay timing from reporting delay.
-The shared dashboard now shows pending power/lock feedback immediately, while
-keeping actual state dependent on heater reports. This improves interaction
-feedback; it does not claim to reduce the Gen 1 confirmation interval.
+The shared dashboard shows pending power/lock feedback immediately, while
+keeping actual state dependent on heater reports. That UI change alone did not
+reduce the confirmation interval; the 0.1.2 method above does.
 
 Two distinct failures were observed: DHCP renewal broke the network session
 (see below), and mode-only commands could go unanswered after application idle
@@ -112,10 +141,10 @@ heater report.
 
 Snapshots are discarded on disconnect/reconnect; commands prepared for an old
 connection cannot be sent to a replacement connection. If a valid snapshot is
-not yet available, the original mode-only command is used. That fallback can
-still fail to get a reply after a network-module restart. A deliberate target
-setting or a new physical reading may be needed to establish current state;
-the gateway does not recover by replaying a stale retained HA target.
+not yet available, the mode-only command is used with `enable_notify`. Version
+0.1.1 could require a deliberate target write or physical reading after restart.
+Version 0.1.2's subscription read establishes current state without that write;
+the gateway never recovers by replaying a stale retained HA target.
 
 Empty read requests, alternate scalar encodings and periodic application
 heartbeats did not resolve these failures and are not enabled. Commands use the
