@@ -23,6 +23,8 @@ LOG = logging.getLogger('beha_gen1')
 HEALTH = 'beha_gen1/bridge/availability'
 ID = re.compile(r'^[0-9a-f]{12}$')
 MAX_PACKET = 32768
+READ_INTERVAL = 30
+STALE_AFTER = 90
 
 
 def device_topic(hid):
@@ -150,7 +152,8 @@ def load_heaters(options, secret_file):
 
 
 class Gateway:
-    def __init__(self, heaters, client):
+    def __init__(self, heaters, client, clock=time.monotonic):
+        self.clock = clock
         self.heaters = heaters
         self.client = client
         self.sessions = {}
@@ -162,6 +165,8 @@ class Gateway:
         self.stopping = False
         self.pending = {}
         self.snapshots = {}
+        self.last_requests = {}
+        self.last_readings = {}
 
     def publish(self, topic, payload, retain=True):
         if isinstance(payload, dict):
@@ -173,13 +178,28 @@ class Gateway:
         return 'beha_gen1/'+hid
 
     def availability(self, hid):
-        self.publish(self.base(hid)+'/availability', 'online' if self.ready and hid in self.subscribed else 'offline')
+        seen = self.last_readings.get(hid)
+        fresh = seen is not None and self.clock()-seen < STALE_AFTER
+        self.publish(self.base(hid)+'/availability',
+                     'online' if self.ready and hid in self.subscribed and fresh else 'offline')
+
+    def maintain_readings(self):
+        if self.stopping or not self.ready:
+            return
+        now = self.clock()
+        for hid in list(self.subscribed):
+            self.availability(hid)
+            if now-self.last_requests.get(hid,now-READ_INTERVAL) >= READ_INTERVAL:
+                # Reserve this interval before scheduling; keep at most one read
+                # queued and bind it to this session, never a replacement session.
+                self.last_requests[hid] = now
+                self.schedule(self.send(hid,{},self.sessions.get(hid)))
 
     def discovery(self):
         def config(component, key, data):
             self.publish('homeassistant/'+component+'/'+key+'/config', data)
         device = {'identifiers':['beha_gen1_gateway'], 'name':'BEHA Gen 1 Gateway',
-                  'manufacturer':'Community', 'model':'WRF01 local gateway', 'sw_version':'0.1.2'}
+                  'manufacturer':'Community', 'model':'WRF01 local gateway', 'sw_version':'0.1.4'}
         config('binary_sensor', 'beha_gen1_gateway_health', {
             'device':device, 'name':'Health', 'unique_id':'beha_gen1_gateway_health',
             'default_entity_id':'binary_sensor.beha_gen1_gateway_health',
@@ -254,7 +274,7 @@ class Gateway:
 
     async def send(self, hid, payload, expected_writer=None, retry=False):
         writer = self.sessions.get(hid)
-        if (not writer or writer.is_closing() or hid not in self.subscribed or
+        if (self.stopping or not self.ready or not writer or writer.is_closing() or hid not in self.subscribed or
                 (expected_writer is not None and writer is not expected_writer)):
             return
         topic = device_topic(hid)
@@ -266,6 +286,8 @@ class Gateway:
         data = json.dumps(wire_payload,allow_nan=False).encode()
         try:
             sent = time.monotonic()
+            if payload or hid not in self.last_requests:
+                self.last_requests[hid] = self.clock()
             writer.write(frame(0x30,len(topic).to_bytes(2,'big')+topic+data))
             await asyncio.wait_for(writer.drain(),5)
             expected = {key: float(value) for group in payload.values() for key,value in group.items()}
@@ -307,6 +329,8 @@ class Gateway:
             self.publish(self.base(hid)+'/last_reading',datetime.now(timezone.utc).isoformat())
         if hid in self.subscribed:
             self.snapshots[hid]=state
+            self.last_readings[hid]=self.clock()
+            self.availability(hid)
         pending = self.pending.get(hid)
         if pending and all(state.get(key)==value for key,value in pending[1].items()):
             LOG.info('Command confirmed %s elapsed_ms=%.1f',hid,(time.monotonic()-pending[0])*1000)
@@ -337,6 +361,8 @@ class Gateway:
             previous = self.sessions.get(hid)
             self.pending.pop(hid,None)
             self.snapshots.pop(hid,None)
+            self.last_requests.pop(hid,None)
+            self.last_readings.pop(hid,None)
             self.subscribed.discard(hid)
             self.sessions[hid] = writer
             self.availability(hid)
@@ -398,6 +424,8 @@ class Gateway:
                 self.subscribed.discard(hid)
                 self.pending.pop(hid,None)
                 self.snapshots.pop(hid,None)
+                self.last_requests.pop(hid,None)
+                self.last_readings.pop(hid,None)
                 self.availability(hid)
             self.peers.discard(writer)
             writer.close()
@@ -454,6 +482,7 @@ class Gateway:
         while not self.stopping:
             if self.ready:
                 self.publish(HEALTH,'online')
+                self.maintain_readings()
             await asyncio.sleep(10)
 
 

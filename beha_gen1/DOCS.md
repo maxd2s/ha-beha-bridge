@@ -66,12 +66,19 @@ uses `child_lock="0"` or `"1"`. These were verified on WRF01 5.2 / controller
 Gen 2's remote mode 3, so this add-on does not offer a Gen 2 mode selector.
 Alarm flags are not exposed as a meaningful fault sensor.
 
-Gen 1 availability follows the authenticated MQTT session and its negotiated
-keepalive, rather than Gen 2's 90-second reading interval. The last-reading
-sensor changes only on actual state reports. Pings, reconnections and cached
-retained state never refresh its timestamp. On backend reconnect HA can display
-its retained last-known state; that is not a new heater measurement. The gateway
-health entity expires after 30 seconds without its heartbeat.
+From version 0.1.4, the gateway requests a read-only status every 30 seconds,
+including while the heater is Off. Only a valid heater report refreshes the
+last-reading timestamp. Keepalive pings, read requests and retained state do not
+count as measurements. Controls become unavailable after 90 seconds without a
+valid report, even when the network connection is still up; polling continues
+so a real reply restores availability. Each heater reconnect requires a new
+report. The last-reading sensor remains visible when unavailable.
+
+Polling pauses while HA's MQTT broker is disconnected and resumes when it returns.
+Requests are bound to their heater session and are never replayed into a replacement
+session. Recent control commands also request a report and restart the 30-second
+read interval. The gateway health entity expires after 30 seconds without its
+heartbeat; it describes the gateway process, not individual heater freshness.
 
 Add the heater to `tools/heaters_dashboard.py` input using its ID and name. The
 result uses the same `custom:beha-thermostat-card`, equal dial dimensions and
@@ -81,14 +88,15 @@ an existing Gen 2 bridge.
 
 ### Command confirmation and timing
 
-Use gateway **0.1.3 or later**. Power and child-lock commands change only their
+Use gateway **0.1.4 or later**. Power and child-lock commands change only their
 requested setting. They must not resend the current target: Gen 1 temperature
 writes force Heat and can conflict with an Off request. The temperature companion
 write used in 0.1.1–0.1.2 has been removed.
 
 Each control includes the existing firmware method `enable_notify: [1]` to request
 an immediate status report. A read-only request also runs once after MQTT
-subscription. Neither operation invents a state or replays a cached target.
+subscription. The same method supplies the periodic read-only requests. None of
+these requests invents a state or replays a cached target.
 An unconfirmed power/lock request is retried once after 1.25 seconds on the same
 connection; a matching report, newer command or reconnect cancels that retry.
 Temperature commands are not retried automatically.
@@ -138,6 +146,11 @@ Off, preserving the target and remaining Off after the later delayed reports.
 These are bounded checks on the listed firmware, not verification of every Gen 1
 model. Repeat the [migration checklist](../docs/MIGRATION.md#verification-checklist-and-recovery)
 for each heater.
+
+Gateway 0.1.4 was verified while the heater remained Off: five consecutive
+reports arrived 30 seconds apart, with target and child lock unchanged. No
+setting commands were sent during that observation. Tests also cover stale
+readings despite MQTT keepalive, read-only polling and reconnect recovery.
 
 Run `python -m unittest discover -s tests -p 'test_gen1_gateway.py'` for parser
 bounds, credential persistence, MQTT identity isolation, socket command/readback,

@@ -103,6 +103,77 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(TimeoutError):
             await asyncio.wait_for(packet(r),1.4)
 
+    async def test_periodic_reads_do_not_write_settings_or_refresh_state(self):
+        clock=Mock(return_value=1000);self.gateway.clock=clock
+        r,w=await self.subscribed()
+        self.gateway.reading(HID,reading(16,mode=0,lock=1));self.client.reset_mock()
+        clock.return_value=1029;self.gateway.maintain_readings()
+        w.write(b'\xc0\x00');await w.drain()
+        self.assertEqual(await packet(r),(0xd0,b''))
+        clock.return_value=1030
+        self.gateway.maintain_readings();self.gateway.maintain_readings()
+        first,data=await asyncio.wait_for(packet(r),1);_,pos=field(data,0)
+        self.assertEqual(json.loads(data[pos:]),{'com.beha.heater':{'enable_notify':[1]}})
+        self.assertEqual(self.gateway.last_readings[HID],1000)
+        self.assertEqual(self.gateway.snapshots[HID]['heater_mode'],0)
+        self.assertNotIn(HID,self.gateway.pending)
+        self.assertFalse(any(c.args[0].endswith('/state') or c.args[0].endswith('/last_reading')
+                             for c in self.client.publish.call_args_list))
+        # Repeated maintenance in the same interval did not queue duplicate reads.
+        w.write(b'\xc0\x00');await w.drain()
+        self.assertEqual(await packet(r),(0xd0,b''))
+
+    async def test_reading_expires_despite_ping_and_recovers_on_actual_report(self):
+        clock=Mock(return_value=1000);self.gateway.clock=clock
+        r,w=await self.subscribed()
+        self.gateway.reading(HID,reading(mode=0))
+        clock.return_value=1089;self.gateway.availability(HID)
+        self.assertEqual(self.client.publish.call_args.args[1],'online')
+        clock.return_value=1090;self.gateway.maintain_readings()
+        await packet(r)
+        availability=[c.args[1] for c in self.client.publish.call_args_list if c.args[0].endswith('/availability')]
+        self.assertEqual(availability[-1],'offline')
+        self.client.reset_mock()
+        w.write(b'\xc0\x00');await w.drain();await packet(r)
+        self.assertFalse(self.client.publish.called)
+        self.gateway.reading(HID,b'{}')
+        self.assertEqual(self.gateway.last_readings[HID],1000)
+        self.gateway.reading(HID,reading(mode=0))
+        self.assertEqual(self.gateway.last_readings[HID],1090)
+        self.assertEqual(self.client.publish.call_args.args[1],'online')
+
+    async def test_polling_pauses_during_backend_outage_and_resumes(self):
+        clock=Mock(return_value=1000);self.gateway.clock=clock
+        r,w=await self.subscribed();clock.return_value=1030
+        self.gateway.backend_disconnect();self.gateway.maintain_readings()
+        w.write(b'\xc0\x00');await w.drain();self.assertEqual(await packet(r),(0xd0,b''))
+        self.gateway.backend_connect();self.gateway.maintain_readings()
+        first,data=await asyncio.wait_for(packet(r),1);_,pos=field(data,0)
+        self.assertEqual(json.loads(data[pos:]),{'com.beha.heater':{'enable_notify':[1]}})
+
+    async def test_subscription_during_backend_outage_gets_read_after_recovery(self):
+        r,w,data=await self.peer();self.gateway.backend_disconnect()
+        w.write(frame(0x82,b'\0\1'+string(('devices/'+HID+'/messages/devicebound/#').encode())+b'\0'))
+        await w.drain();self.assertEqual(await packet(r),(0x90,b'\0\1\0'))
+        w.write(b'\xc0\x00');await w.drain();self.assertEqual(await packet(r),(0xd0,b''))
+        self.assertNotIn(HID,self.gateway.last_requests)
+        self.gateway.backend_connect();self.gateway.maintain_readings()
+        first,data=await asyncio.wait_for(packet(r),1);_,pos=field(data,0)
+        self.assertEqual(json.loads(data[pos:]),{'com.beha.heater':{'enable_notify':[1]}})
+        self.assertNotIn(HID,self.gateway.last_readings)
+
+    async def test_reconnect_cannot_reuse_old_freshness_or_queued_read(self):
+        clock=Mock(return_value=1000);self.gateway.clock=clock
+        r,w=await self.subscribed();self.gateway.reading(HID,reading())
+        original=self.gateway.sessions[HID]
+        new_r,new_w=await self.subscribed()
+        self.assertNotIn(HID,self.gateway.last_readings)
+        availability=[c.args[1] for c in self.client.publish.call_args_list if c.args[0].endswith('/availability')]
+        self.assertEqual(availability[-1],'offline')
+        await self.gateway.send(HID,{},original)
+        new_w.write(b'\xc0\x00');await new_w.drain()
+        self.assertEqual(await packet(new_r),(0xd0,b''))
+
     async def test_bad_credentials_cannot_replace_valid_session(self):
         r,w=await self.subscribed();original=self.gateway.sessions[HID]
         _,bad,data=await self.peer(b'wrong');self.assertEqual(data,b'\0\5')

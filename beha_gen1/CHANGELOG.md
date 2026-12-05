@@ -1,3 +1,13 @@
+# 0.1.4
+
+- Request actual heater status every 30 seconds while connected, including while
+  Off. Requests use only `enable_notify: [1]`; no target, mode or lock is written.
+- Mark heater controls unavailable after 90 seconds without a valid report,
+  even if MQTT keepalive continues. Continue read requests to allow recovery.
+- Require fresh telemetry after each heater reconnect; discard polling state
+  from the old session and pause polling while the HA broker is disconnected.
+- Correct the gateway version advertised by MQTT discovery.
+
 # 0.1.3
 
 - Retry an unconfirmed power/lock command once on the same connection; cancel
