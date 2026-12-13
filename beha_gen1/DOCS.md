@@ -66,19 +66,24 @@ uses `child_lock="0"` or `"1"`. These were verified on WRF01 5.2 / controller
 Gen 2's remote mode 3, so this add-on does not offer a Gen 2 mode selector.
 Alarm flags are not exposed as a meaningful fault sensor.
 
-From version 0.1.4, the gateway requests a read-only status every 30 seconds,
+The gateway requests a read-only status every 30 seconds,
 including while the heater is Off. Only a valid heater report refreshes the
 last-reading timestamp. Keepalive pings, read requests and retained state do not
 count as measurements. Controls become unavailable after 90 seconds without a
-valid report, even when the network connection is still up; polling continues
-so a real reply restores availability. Each heater reconnect requires a new
-report. The last-reading sensor remains visible when unavailable.
+valid report, even when the network connection is still up. The last-reading
+sensor remains visible when unavailable.
 
-Polling pauses while HA's MQTT broker is disconnected and resumes when it returns.
-Requests are bound to their heater session and are never replayed into a replacement
-session. Recent control commands also request a report and restart the 30-second
-read interval. The gateway health entity expires after 30 seconds without its
-heartbeat; it describes the gateway process, not individual heater freshness.
+Version 0.1.5 closes just the stalled heater socket after three unanswered
+status requests and expiry of the current reading. The 10-second maintenance
+loop allows at least five seconds for the third reply. With no initial reading
+it allows three full 30-second intervals. The heater must reconnect on its own.
+
+Polling pauses while HA's MQTT broker is disconnected. On either a broker or
+heater reconnect the gateway immediately requests fresh status. Controls stay
+unavailable until a valid report arrives. Commands from an old session are
+discarded. Controls also request a report and restart the 30-second read interval.
+The gateway health entity expires after 30 seconds without its heartbeat.
+For individual heater outages see [connection alerts](../docs/ALERTS.md).
 
 Add the heater to `tools/heaters_dashboard.py` input using its ID and name. The
 result uses the same `custom:beha-thermostat-card`, equal dial dimensions and
@@ -88,7 +93,7 @@ an existing Gen 2 bridge.
 
 ### Command confirmation and timing
 
-Use gateway **0.1.4 or later**. Power and child-lock commands change only their
+Use gateway **0.1.5 or later**. Power and child-lock commands change only their
 requested setting. They must not resend the current target: Gen 1 temperature
 writes force Heat and can conflict with an Off request. The temperature companion
 write used in 0.1.1–0.1.2 has been removed.
@@ -97,9 +102,13 @@ Each control includes the existing firmware method `enable_notify: [1]` to reque
 an immediate status report. A read-only request also runs once after MQTT
 subscription. The same method supplies the periodic read-only requests. None of
 these requests invents a state or replays a cached target.
-An unconfirmed power/lock request is retried once after 1.25 seconds on the same
-connection; a matching report, newer command or reconnect cancels that retry.
-Temperature commands are not retried automatically.
+Writes and retries require telemetry less than 90 seconds old. An unconfirmed
+power or lock request is retried once after 1.25 seconds on the same connection.
+A matching report, newer command or reconnect cancels that retry. Temperature
+commands are never retried. The five-second confirmation window starts at the
+original send. Late reports still update HA but cannot confirm an expired command.
+Confirmation means the heater reported the requested setting, without proving
+which action caused the change.
 
 Live gateway-to-report measurements were about 0.4 seconds; HA requests normally
 confirmed around 0.5 seconds. The firmware's delayed report may also arrive about

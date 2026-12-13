@@ -56,6 +56,9 @@ from your own heater IDs with [the dashboard tool](tools/heaters_dashboard.py),
 then follow [resource installation](beha_lan/DOCS.md#dashboard).
 The card requires local child-lock entities and is not a cloud dashboard.
 
+Use the [connection alert blueprint](docs/ALERTS.md) for a notification after
+three minutes offline and a recovery message when fresh readings resume.
+
 ## Development
 
 The cloud app lives at the repository root; `beha_lan/` and `beha_gen1/` contain

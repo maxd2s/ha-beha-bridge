@@ -1,3 +1,14 @@
+# 0.1.5
+
+- Close a stalled heater connection after three unanswered status requests
+  and a reply grace period. The heater can then open a fresh session.
+- Request a new read immediately after Home Assistant MQTT reconnects. Keep
+  controls unavailable until the heater reports on the current session.
+- Reject writes and retries without a valid reading less than 90 seconds old.
+- Expire command confirmations five seconds after the first send. Late reports
+  still update the thermostat. A retry never extends the confirmation window.
+- Add an optional Home Assistant connection alert blueprint for both generations.
+
 # 0.1.4
 
 - Request actual heater status every 30 seconds while connected, including while

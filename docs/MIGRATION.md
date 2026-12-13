@@ -224,9 +224,11 @@ For every migrated heater, record these separately:
 - All the above with that heater's WAN block enabled, plus a normal heater power cycle.
 
 Gen 2 normally reports every ~30 seconds and expires availability after 90 seconds.
-Gen 1 gateway 0.1.4 requests a read-only report every 30 seconds and also expires
-availability after 90 seconds without valid telemetry. Its last-reading timestamp
-only changes on a real report, never a request or MQTT keepalive. If an enrolled
+Gen 1 gateway 0.1.5 requests a read-only report every 30 seconds and also expires
+availability after 90 seconds without valid telemetry. Three unanswered polls
+on a stale connection cause the gateway to close that heater's session. Each
+reconnect requires a fresh reading before commands are accepted. Optional
+[connection alerts](ALERTS.md) cover both generations. If an enrolled
 WRF01 stops responding around DHCP renewal while Wi-Fi remains associated, check the documented
 [per-heater DHCP workaround](ROUTING.md#gen-1-dhcp-renewal-workaround).
 Do not copy Gen 2 mode codes or timing assumptions

@@ -1,0 +1,106 @@
+blueprint:
+  name: BEHA heater connection alerts
+  description: >
+    Notify once after three minutes without a usable connection and once
+    after fresh telemetry returns. Use a separate text helper per heater.
+  domain: automation
+  input:
+    heater_name:
+      name: Heater name
+      selector:
+        text: {}
+    connection:
+      name: Connection
+      selector:
+        entity:
+          domain: binary_sensor
+    last_reading:
+      name: Last reading
+      selector:
+        entity:
+          domain: sensor
+          device_class: timestamp
+    incident:
+      name: Dedicated text helper with no initial value
+      selector:
+        entity:
+          domain: input_text
+    notify_service:
+      name: Notification action
+      description: Use notify.mobile_app_your_phone for the Companion app.
+      default: notify.persistent_notification
+      selector:
+        text: {}
+    offline_message:
+      name: Disconnection message
+      default: No connection to the heater for at least three minutes.
+      selector:
+        text: {}
+    recovery_message:
+      name: Recovery message
+      default: Connection restored. The heater has sent a fresh reading.
+      selector:
+        text: {}
+
+mode: queued
+triggers:
+  - trigger: state
+    entity_id: !input connection
+    from: null
+  - trigger: state
+    entity_id: !input last_reading
+    from: null
+  # Also catch a silent sensor, restarts and automation reloads.
+  - trigger: time_pattern
+    seconds: "/15"
+
+actions:
+  # Evaluate inside the queue so overlapping triggers see the updated helper.
+  - variables:
+      heater: !input heater_name
+      link: !input connection
+      reading: !input last_reading
+      marker: !input incident
+  - condition: template
+    value_template: "{{ states[marker] is not none and not is_state(marker, 'unavailable') }}"
+  - variables:
+      timestamp: "{{ as_timestamp(now()) }}"
+      status: "{{ states(marker) }}"
+      healthy: >-
+        {{ is_state(link, 'on') and
+           -5 <= timestamp - as_timestamp(states(reading), 0) < 90 }}
+  - choose:
+      - conditions: "{{ healthy and status != 'ok' }}"
+        sequence:
+          - if: "{{ status == 'alerted' }}"
+            then:
+              - action: !input notify_service
+                data:
+                  title: "BEHA · {{ heater }}"
+                  message: !input recovery_message
+          - action: input_text.set_value
+            target:
+              entity_id: !input incident
+            data:
+              value: "ok"
+      - conditions: "{{ not healthy and status != 'alerted' }}"
+        sequence:
+          - choose:
+              - conditions: "{{ status | float(0) <= 0 }}"
+                sequence:
+                  - action: input_text.set_value
+                    target:
+                      entity_id: !input incident
+                    data:
+                      value: "{{ timestamp }}"
+              - conditions: "{{ timestamp - status | float(0) >= 180 }}"
+                sequence:
+                  - action: !input notify_service
+                    data:
+                      title: "BEHA · {{ heater }}"
+                      message: !input offline_message
+                  - action: input_text.set_value
+                    target:
+                      entity_id: !input incident
+                    data:
+                      value: "alerted"

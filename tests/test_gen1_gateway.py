@@ -6,9 +6,10 @@ import time
 import unittest
 from urllib.parse import parse_qs
 import uuid
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from beha_gen1.gateway import Gateway, command, connect_fields, field, frame, load_heaters, packet, parse_state
+from beha_gen1.gateway import (COMMAND_TIMEOUT, Gateway, command, connect_fields, field,
+                               frame, load_heaters, packet, parse_state)
 
 HID='001122334455'
 HEATER={'device_id':HID,'name':'Kitchen','enrollment_token':'enroll-test','cached_mqtt_password':'cached-test','local_password':'local-test'}
@@ -78,6 +79,7 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(HID,self.gateway.pending)
         self.assertFalse(any(c.args[0].endswith('/state') or c.args[0].endswith('/last_reading')
                              for c in self.client.publish.call_args_list))
+        self.gateway.reading(HID,reading())
         original=command('power',b'OFF')
         await self.gateway.send(HID,original)
         await packet(r)
@@ -86,9 +88,12 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unconfirmed_power_retries_once_and_confirmation_stops_retry(self):
         r,w=await self.subscribed()
+        self.gateway.reading(HID,reading())
         await self.gateway.send(HID,command('power',b'OFF'))
         await packet(r)
+        original=self.gateway.pending[HID]
         first,data=await asyncio.wait_for(packet(r),2)
+        self.assertIs(self.gateway.pending[HID],original)
         _,pos=field(data,0)
         self.assertEqual(json.loads(data[pos:]),{'com.beha.heater':{'heater_mode':'0','enable_notify':[1]}})
         self.gateway.reading(HID,reading(mode=0))
@@ -97,6 +102,7 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_newer_command_cancels_old_power_retry(self):
         r,w=await self.subscribed()
+        self.gateway.reading(HID,reading())
         await self.gateway.send(HID,command('power',b'OFF'));await packet(r)
         await self.gateway.send(HID,command('power',b'ON'));await packet(r)
         self.gateway.reading(HID,reading(mode=2))
@@ -151,6 +157,173 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
         first,data=await asyncio.wait_for(packet(r),1);_,pos=field(data,0)
         self.assertEqual(json.loads(data[pos:]),{'com.beha.heater':{'enable_notify':[1]}})
 
+    async def expect_poll(self, reader):
+        first,data=await asyncio.wait_for(packet(reader),1)
+        _,pos=field(data,0)
+        self.assertEqual(first,0x30)
+        self.assertEqual(json.loads(data[pos:]),{'com.beha.heater':{'enable_notify':[1]}})
+
+    async def expect_only_ping(self, reader, writer):
+        writer.write(b'\xc0\0')
+        await writer.drain()
+        self.assertEqual(await asyncio.wait_for(packet(reader),1),(0xd0,b''))
+
+    async def test_three_unanswered_reads_close_only_the_silent_session(self):
+        clock=Mock(return_value=1000);self.gateway.clock=clock
+        r,w=await self.subscribed()
+        self.gateway.reading(HID,reading(mode=0))
+        for when in (1030,1060,1090):
+            clock.return_value=when
+            self.gateway.maintain_readings()
+            await self.expect_poll(r)
+            self.gateway.reading(HID,b'{}')
+            await self.expect_only_ping(r,w)
+        clock.return_value=1091
+        self.gateway.maintain_readings()
+        self.assertIn(HID,self.gateway.sessions)
+        other='112233445566'
+        other_writer=Mock()
+        self.gateway.sessions[other]=other_writer
+        self.gateway.subscribed.add(other)
+        self.gateway.last_requests[other]=1091
+        self.gateway.reading(other,reading())
+        with self.assertLogs('beha_gen1',level='WARNING') as logs:
+            clock.return_value=1100
+            self.gateway.maintain_readings()
+        self.assertIn('after 3 polls',logs.output[0])
+        self.assertEqual(await asyncio.wait_for(r.read(1),1),b'')
+        self.assertNotIn(HID,self.gateway.sessions)
+        self.assertNotIn(HID,self.gateway.unanswered)
+        self.assertTrue(self.gateway.fresh(other))
+        other_writer.close.assert_not_called()
+        topic=self.gateway.base(HID)+'/availability'
+        self.assertEqual([c.args[1] for c in self.client.publish.call_args_list if c.args[0]==topic][-1],'offline')
+        r,w=await self.subscribed()
+        self.assertFalse(self.gateway.fresh(HID))
+        self.gateway.reading(HID,reading(mode=0))
+        self.assertTrue(self.gateway.fresh(HID))
+
+    async def test_silent_initial_subscription_gets_three_full_intervals(self):
+        clock=Mock(return_value=0);self.gateway.clock=clock
+        r,w=await self.subscribed()
+        for when in (30,60):
+            clock.return_value=when
+            self.gateway.maintain_readings()
+            await self.expect_poll(r)
+        clock.return_value=89
+        self.gateway.maintain_readings()
+        await self.expect_only_ping(r,w)
+        clock.return_value=90
+        self.gateway.maintain_readings()
+        self.assertEqual(await asyncio.wait_for(r.read(1),1),b'')
+
+    async def test_third_poll_reply_cancels_reconnect(self):
+        clock=Mock(return_value=0);self.gateway.clock=clock
+        r,w=await self.subscribed()
+        self.gateway.reading(HID,reading())
+        for when in (30,60,90):
+            clock.return_value=when
+            self.gateway.maintain_readings()
+            await self.expect_poll(r)
+        clock.return_value=91
+        self.gateway.reading(HID,reading())
+        clock.return_value=100
+        self.gateway.maintain_readings()
+        await self.expect_only_ping(r,w)
+        self.assertTrue(self.gateway.fresh(HID))
+        self.assertNotIn(HID,self.gateway.unanswered)
+
+    async def test_broker_reconnect_invalidates_old_reports_commands_and_queued_work(self):
+        clock=Mock(return_value=1000);self.gateway.clock=clock
+        r,w=await self.subscribed()
+        self.gateway.reading(HID,reading(mode=0))
+        await self.gateway.send(HID,command('power',b'ON'))
+        await asyncio.wait_for(packet(r),1)
+        self.gateway.backend_message('beha_gen1/'+HID+'/target/set',b'22',False,time.monotonic())
+        self.gateway.request_reading(HID)
+        self.gateway.backend_disconnect()
+        self.client.reset_mock()
+        self.gateway.reading(HID,reading(mode=2))
+        self.assertFalse(self.client.publish.called)
+        self.assertNotIn(HID,self.gateway.pending)
+        self.assertNotIn(HID,self.gateway.last_readings)
+        clock.return_value=1001
+        self.gateway.backend_connect()
+        await self.expect_poll(r)  # No heartbeat needed, even one second later.
+        self.gateway.maintain_readings()
+        topic=self.gateway.base(HID)+'/availability'
+        self.assertEqual({c.args[1] for c in self.client.publish.call_args_list if c.args[0]==topic},{'offline'})
+        self.assertFalse(self.gateway.fresh(HID))
+        self.assertEqual(self.gateway.unanswered[HID],1)
+        self.gateway.reading(HID,reading(mode=2))
+        self.assertTrue(self.gateway.fresh(HID))
+        self.assertEqual(self.client.publish.call_args.args[1],'online')
+        await self.expect_only_ping(r,w)
+
+    async def test_stale_writes_rejected_at_receipt_and_dispatch(self):
+        clock=Mock(return_value=0);self.gateway.clock=clock
+        r,w=await self.subscribed()
+        topic='beha_gen1/'+HID+'/power/set'
+        self.gateway.backend_message(topic,b'ON',False,time.monotonic())
+        await self.expect_only_ping(r,w)
+        self.gateway.reading(HID,reading(mode=0))
+        clock.return_value=89
+        self.gateway.backend_message(topic,b'ON',False,time.monotonic())
+        clock.return_value=90
+        self.gateway.backend_message(topic,b'OFF',False,time.monotonic())
+        await self.gateway.send(HID,command('target',b'20'))
+        await self.expect_only_ping(r,w)
+        self.assertNotIn(HID,self.gateway.pending)
+        self.gateway.maintain_readings()
+        await self.expect_poll(r)
+        self.gateway.reading(HID,reading(mode=0))
+        self.gateway.backend_message(topic,b'ON',False,time.monotonic())
+        _,data=await asyncio.wait_for(packet(r),1)
+        _,pos=field(data,0)
+        self.assertEqual(json.loads(data[pos:])['com.beha.heater']['heater_mode'],'2')
+
+    async def test_expired_command_never_matches_later_physical_change(self):
+        clock=Mock(return_value=1000);self.gateway.clock=clock
+        r,w=await self.subscribed()
+        self.gateway.reading(HID,reading())
+        await self.gateway.send(HID,command('target',b'21'))
+        await asyncio.wait_for(packet(r),1)
+        self.assertIn(HID,self.gateway.pending)
+        clock.return_value+=COMMAND_TIMEOUT
+        with self.assertLogs('beha_gen1',level='INFO') as logs:
+            self.gateway.reading(HID,reading(21))
+        self.assertTrue(any('timed out' in line for line in logs.output))
+        self.assertFalse(any('Command confirmed' in line for line in logs.output))
+        self.assertNotIn(HID,self.gateway.pending)
+        self.assertEqual(self.gateway.snapshots[HID]['target_temperature'],21)
+
+    async def test_deadline_clears_command_even_without_heartbeat_or_reply(self):
+        r,w=await self.subscribed()
+        self.gateway.reading(HID,reading())
+        with patch('beha_gen1.gateway.COMMAND_TIMEOUT',0.05):
+            with self.assertLogs('beha_gen1',level='WARNING') as logs:
+                await self.gateway.send(HID,command('target',b'22'))
+                await asyncio.wait_for(packet(r),1)
+                await asyncio.sleep(0.15)
+            self.assertNotIn(HID,self.gateway.pending)
+            self.assertTrue(any('timed out' in line for line in logs.output))
+        await self.expect_only_ping(r,w)
+
+    async def test_expired_lock_cannot_retry_and_temperature_is_never_retried(self):
+        clock=Mock(return_value=0);self.gateway.clock=clock
+        r,w=await self.subscribed()
+        self.gateway.reading(HID,reading())
+        await self.gateway.send(HID,command('child_lock',b'ON'))
+        await asyncio.wait_for(packet(r),1)
+        clock.return_value=COMMAND_TIMEOUT
+        await asyncio.sleep(1.4)
+        self.assertNotIn(HID,self.gateway.pending)
+        await self.expect_only_ping(r,w)
+        await self.gateway.send(HID,command('target',b'20'))
+        await asyncio.wait_for(packet(r),1)
+        await asyncio.sleep(1.4)
+        await self.expect_only_ping(r,w)
+
     async def test_subscription_during_backend_outage_gets_read_after_recovery(self):
         r,w,data=await self.peer();self.gateway.backend_disconnect()
         w.write(frame(0x82,b'\0\1'+string(('devices/'+HID+'/messages/devicebound/#').encode())+b'\0'))
@@ -181,7 +354,7 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
     async def test_local_bootstrap_credential_is_accepted(self):
         _,_,data=await self.peer(b'local-test');self.assertEqual(data,b'\0\0')
     async def test_ha_command_roundtrip_requires_actual_report(self):
-        r,w=await self.subscribed();self.client.reset_mock()
+        r,w=await self.subscribed();self.gateway.reading(HID,reading());self.client.reset_mock()
         self.gateway.backend_message('beha_gen1/'+HID+'/target/set',b'20',False,time.monotonic())
         first,data=await asyncio.wait_for(packet(r),1);topic,pos=field(data,0)
         self.assertEqual(first,0x30);self.assertEqual(json.loads(data[pos:]),{'com.devicedrive.heater':{'target_temperature':'20.0'},'com.beha.heater':{'enable_notify':[1]}})
@@ -193,6 +366,7 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('secret-header',str(self.client.publish.call_args_list))
     async def test_retained_delayed_disconnected_commands_not_replayed(self):
         r,w=await self.subscribed()
+        self.gateway.reading(HID,reading())
         for retained,when in [(True,time.monotonic()),(False,time.monotonic()-6)]:
             self.gateway.backend_message('beha_gen1/'+HID+'/target/set',b'20',retained,when)
         self.gateway.ready=False
@@ -208,7 +382,7 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
         w.write(b'\xc0\0');await w.drain();self.assertEqual(await packet(r),(0xd0,b''))
         self.assertFalse(self.client.publish.called)
     async def test_control_timing_requires_matching_heater_report(self):
-        r,w=await self.subscribed();self.client.reset_mock()
+        r,w=await self.subscribed();self.gateway.reading(HID,reading());self.client.reset_mock()
         with self.assertLogs('beha_gen1',level='INFO') as logs:
             await self.gateway.send(HID,command('power',b'OFF'))
             await packet(r)
@@ -220,6 +394,7 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any('socket_ms=' in line for line in logs.output))
     async def test_commands_use_unique_cloud_compatible_message_properties(self):
         r,w=await self.subscribed();ids=[]
+        self.gateway.reading(HID,reading())
         for mode in (b'OFF',b'ON'):
             await self.gateway.send(HID,command('power',mode))
             first,data=await packet(r);topic,pos=field(data,0)
@@ -250,6 +425,7 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
         first,data=await packet(r);_,pos=field(data,0)
         self.assertEqual(first,0x30)
         self.assertEqual(json.loads(data[pos:]),{'com.beha.heater':{'enable_notify':[1]}})
+        self.gateway.reading(HID,reading())
         await self.gateway.send(HID,command('power',b'OFF'))
         first,data=await packet(r);topic,pos=field(data,0)
         self.assertEqual(first,0x30)
@@ -277,6 +453,7 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
     async def test_command_from_replaced_session_is_not_sent_to_new_connection(self):
         r,w=await self.subscribed();original=self.gateway.sessions[HID]
         new_r,new_w=await self.subscribed()
+        self.gateway.reading(HID,reading())
         await self.gateway.send(HID,command('power',b'OFF'),original)
         new_w.write(b'\xc0\x00');await new_w.drain()
         self.assertEqual(await packet(new_r),(0xd0,b''))

@@ -25,6 +25,9 @@ ID = re.compile(r'^[0-9a-f]{12}$')
 MAX_PACKET = 32768
 READ_INTERVAL = 30
 STALE_AFTER = 90
+MAX_UNANSWERED = 3
+REPLY_GRACE = 5
+COMMAND_TIMEOUT = 5
 
 
 def device_topic(hid):
@@ -167,6 +170,8 @@ class Gateway:
         self.snapshots = {}
         self.last_requests = {}
         self.last_readings = {}
+        self.unanswered = {}
+        self.broker_epoch = 0
 
     def publish(self, topic, payload, retain=True):
         if isinstance(payload, dict):
@@ -177,29 +182,58 @@ class Gateway:
     def base(hid):
         return 'beha_gen1/'+hid
 
-    def availability(self, hid):
+    def reset_telemetry(self, hid):
+        for records in (self.pending, self.snapshots, self.last_requests,
+                        self.last_readings, self.unanswered):
+            records.pop(hid, None)
+
+    def fresh(self, hid):
         seen = self.last_readings.get(hid)
-        fresh = seen is not None and self.clock()-seen < STALE_AFTER
-        self.publish(self.base(hid)+'/availability',
-                     'online' if self.ready and hid in self.subscribed and fresh else 'offline')
+        return (self.ready and hid in self.subscribed and seen is not None
+                and self.clock() - seen < STALE_AFTER)
+
+    def availability(self, hid):
+        if self.ready:
+            self.publish(self.base(hid)+'/availability', 'online' if self.fresh(hid) else 'offline')
+
+    def drop_session(self, hid):
+        writer = self.sessions.pop(hid)
+        self.subscribed.discard(hid)
+        self.reset_telemetry(hid)
+        self.availability(hid)
+        writer.close()
+
+    def request_reading(self, hid):
+        # Reserve the interval before scheduling to avoid duplicate reads.
+        if self.ready and hid in self.subscribed:
+            self.last_requests[hid] = self.clock()
+            self.schedule(self.send(hid, {}, self.sessions[hid], epoch=self.broker_epoch))
 
     def maintain_readings(self):
         if self.stopping or not self.ready:
             return
         now = self.clock()
         for hid in list(self.subscribed):
+            self.current_pending(hid)
+            elapsed = now - self.last_requests.get(hid, now - READ_INTERVAL)
+            # A silent first subscription gets three full intervals. Otherwise
+            # give the third poll time to return before recycling the socket.
+            grace = REPLY_GRACE if hid in self.last_readings else READ_INTERVAL
+            if (self.unanswered.get(hid, 0) >= MAX_UNANSWERED and
+                    elapsed >= grace and not self.fresh(hid)):
+                LOG.warning('No report after %d polls; closing heater session %s',
+                            self.unanswered[hid], hid)
+                self.drop_session(hid)
+                continue
             self.availability(hid)
-            if now-self.last_requests.get(hid,now-READ_INTERVAL) >= READ_INTERVAL:
-                # Reserve this interval before scheduling; keep at most one read
-                # queued and bind it to this session, never a replacement session.
-                self.last_requests[hid] = now
-                self.schedule(self.send(hid,{},self.sessions.get(hid)))
+            if elapsed >= READ_INTERVAL:
+                self.request_reading(hid)
 
     def discovery(self):
         def config(component, key, data):
             self.publish('homeassistant/'+component+'/'+key+'/config', data)
         device = {'identifiers':['beha_gen1_gateway'], 'name':'BEHA Gen 1 Gateway',
-                  'manufacturer':'Community', 'model':'WRF01 local gateway', 'sw_version':'0.1.4'}
+                  'manufacturer':'Community', 'model':'WRF01 local gateway', 'sw_version':'0.1.5'}
         config('binary_sensor', 'beha_gen1_gateway_health', {
             'device':device, 'name':'Health', 'unique_id':'beha_gen1_gateway_health',
             'default_entity_id':'binary_sensor.beha_gen1_gateway_health',
@@ -232,17 +266,22 @@ class Gateway:
     def backend_connect(self):
         if self.stopping:
             return
+        self.broker_epoch += 1
         self.ready = True
         self.client.subscribe([('beha_gen1/+/+/set',0),('homeassistant/status',1)])
         self.discovery()
         for hid in self.heaters:
+            self.reset_telemetry(hid)
             self.availability(hid)
+            self.request_reading(hid)
         self.publish(HEALTH,'online')
         LOG.info('Home Assistant MQTT connected')
 
     def backend_disconnect(self):
         self.ready = False
         # Do not buffer heater commands or pretend a backend outage is healthy.
+        for hid in self.heaters:
+            self.reset_telemetry(hid)
         LOG.warning('Home Assistant MQTT disconnected')
 
     def schedule(self, coroutine):
@@ -260,8 +299,8 @@ class Gateway:
         if len(pieces)!=4 or pieces[0]!='beha_gen1' or pieces[3]!='set':
             return
         hid, kind = pieces[1:3]
-        if hid not in self.subscribed:
-            LOG.warning('Command rejected: heater disconnected')
+        if not self.fresh(hid):
+            LOG.warning('Command rejected: no fresh heater reading')
             return
         try:
             payload = command(kind,payload)
@@ -270,11 +309,21 @@ class Gateway:
             return
         # Temperature writes force Gen 1 into Heat. Do not resend a snapshot
         # alongside power/lock commands; enable_notify supplies their readback.
-        self.schedule(self.send(hid,payload,self.sessions.get(hid)))
+        self.schedule(self.send(hid,payload,self.sessions[hid],epoch=self.broker_epoch))
 
-    async def send(self, hid, payload, expected_writer=None, retry=False):
+    def current_pending(self, hid):
+        pending = self.pending.get(hid)
+        if pending and self.clock() - pending[0] >= COMMAND_TIMEOUT:
+            self.pending.pop(hid)
+            LOG.warning('Command confirmation timed out %s fields=%s', hid, ','.join(pending[1]))
+            return None
+        return pending
+
+    async def send(self, hid, payload, expected_writer=None, retry=False, epoch=None):
         writer = self.sessions.get(hid)
         if (self.stopping or not self.ready or not writer or writer.is_closing() or hid not in self.subscribed or
+                (epoch is not None and epoch != self.broker_epoch) or
+                (payload and not self.fresh(hid)) or
                 (expected_writer is not None and writer is not expected_writer)):
             return
         topic = device_topic(hid)
@@ -285,20 +334,25 @@ class Gateway:
         wire_payload['com.beha.heater'] = dict(payload.get('com.beha.heater', {}), enable_notify=[1])
         data = json.dumps(wire_payload,allow_nan=False).encode()
         try:
-            sent = time.monotonic()
+            sent = self.clock()
             if payload or hid not in self.last_requests:
-                self.last_requests[hid] = self.clock()
+                self.last_requests[hid] = sent
             writer.write(frame(0x30,len(topic).to_bytes(2,'big')+topic+data))
-            await asyncio.wait_for(writer.drain(),5)
+            # Register before yielding. A fast reply can arrive during drain.
             expected = {key: float(value) for group in payload.values() for key,value in group.items()}
-            if expected:
+            if not expected:
+                self.unanswered[hid] = self.unanswered.get(hid, 0) + 1
+            elif not retry:
                 self.pending[hid] = pending = (sent,expected)
-                if not retry and 'target_temperature' not in expected:
+                asyncio.get_running_loop().call_later(COMMAND_TIMEOUT, self.current_pending, hid)
+                if 'target_temperature' not in expected:
                     self.schedule(self.retry_control(hid,payload,writer,pending))
+            await asyncio.wait_for(writer.drain(),5)
             LOG.info('Command sent %s fields=%s socket_ms=%.1f',hid,','.join(expected) or 'read',
-                     (time.monotonic()-sent)*1000)
+                     (self.clock()-sent)*1000)
         except (OSError,TimeoutError):
-            writer.close()
+            if self.sessions.get(hid) is writer:
+                self.drop_session(hid)
             LOG.warning('Heater send failed; command not queued')
 
     async def retry_control(self, hid, payload, writer, pending):
@@ -306,8 +360,8 @@ class Gateway:
         # Retry once, only while this exact request is still unconfirmed on
         # the same connection. A newer command or reconnect cancels it.
         await asyncio.sleep(1.25)
-        if (self.ready and self.sessions.get(hid) is writer and
-                self.pending.get(hid) is pending):
+        if (self.fresh(hid) and self.sessions.get(hid) is writer and
+                self.current_pending(hid) is pending):
             LOG.info('Retrying unconfirmed control %s',hid)
             await self.send(hid,payload,writer,retry=True)
 
@@ -324,16 +378,17 @@ class Gateway:
             except (ValueError,TypeError,AttributeError,UnicodeError):
                 LOG.info('Non-state message %s bytes=%d',hid,len(body))
             return
-        if self.ready:
-            self.publish(self.base(hid)+'/state',state)
-            self.publish(self.base(hid)+'/last_reading',datetime.now(timezone.utc).isoformat())
-        if hid in self.subscribed:
-            self.snapshots[hid]=state
-            self.last_readings[hid]=self.clock()
-            self.availability(hid)
-        pending = self.pending.get(hid)
+        if not self.ready or hid not in self.subscribed:
+            return
+        self.publish(self.base(hid)+'/state',state)
+        self.publish(self.base(hid)+'/last_reading',datetime.now(timezone.utc).isoformat())
+        self.snapshots[hid]=state
+        self.last_readings[hid]=self.clock()
+        self.unanswered.pop(hid, None)
+        self.availability(hid)
+        pending = self.current_pending(hid)
         if pending and all(state.get(key)==value for key,value in pending[1].items()):
-            LOG.info('Command confirmed %s elapsed_ms=%.1f',hid,(time.monotonic()-pending[0])*1000)
+            LOG.info('Command confirmed %s elapsed_ms=%.1f',hid,(self.clock()-pending[0])*1000)
             self.pending.pop(hid,None)
         LOG.info('Reading %s target=%s current=%s mode=%s lock=%s',hid,
                  state['target_temperature'],state['current_temperature'],state['heater_mode'],state['child_lock'])
@@ -359,10 +414,7 @@ class Gateway:
                 hid = None
                 return
             previous = self.sessions.get(hid)
-            self.pending.pop(hid,None)
-            self.snapshots.pop(hid,None)
-            self.last_requests.pop(hid,None)
-            self.last_readings.pop(hid,None)
+            self.reset_telemetry(hid)
             self.subscribed.discard(hid)
             self.sessions[hid] = writer
             self.availability(hid)
@@ -396,7 +448,7 @@ class Gateway:
                         LOG.info('Heater subscribed %s qos=%s',hid,','.join(str(code) for code in codes if code!=128))
                         # A one-shot read establishes fresh state without replaying
                         # a retained target or changing power/child lock.
-                        self.schedule(self.send(hid,{},writer))
+                        self.request_reading(hid)
                 elif kind==3:
                     topic,pos=field(data,0)
                     qos=(first>>1)&3
@@ -420,13 +472,7 @@ class Gateway:
                      hid if hid in self.heaters else 'unknown',type(exc).__name__,kind,time.monotonic()-last_packet)
         finally:
             if hid and self.sessions.get(hid) is writer:
-                self.sessions.pop(hid,None)
-                self.subscribed.discard(hid)
-                self.pending.pop(hid,None)
-                self.snapshots.pop(hid,None)
-                self.last_requests.pop(hid,None)
-                self.last_readings.pop(hid,None)
-                self.availability(hid)
+                self.drop_session(hid)
             self.peers.discard(writer)
             writer.close()
 
@@ -449,7 +495,8 @@ class Gateway:
             count=int(headers.get('content-length','0'))
             if not 0<=count<=MAX_PACKET:
                 raise ValueError('Invalid body length')
-            body=await asyncio.wait_for(reader.readexactly(count),10)
+            # Bootstrap data cannot acknowledge a command on the MQTT socket.
+            await asyncio.wait_for(reader.readexactly(count),10)
             identity=json.loads(headers.get('devicedrive-header','{}'))
             if not isinstance(identity,dict):
                 raise ValueError('Invalid identity')
@@ -466,7 +513,6 @@ class Gateway:
                 'auth_token_send':heater['local_password'],'url_format_receive':url,'url_format_send':url}
             writer.write(('HTTP/1.1 200 OK\r\n'+''.join(k+': '+v+'\r\n' for k,v in response.items())+'\r\n').encode()+payload)
             await asyncio.wait_for(writer.drain(),5)
-            self.reading(hid,body)
             LOG.info('Local bootstrap served %s',hid)
         except (ValueError,TypeError,KeyError,UnicodeError,asyncio.IncompleteReadError,asyncio.LimitOverrunError,TimeoutError,OSError):
             # Never echo request data, identity headers or tokens into logs/replies.
